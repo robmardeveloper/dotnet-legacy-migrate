@@ -9,11 +9,11 @@ using Migrador;
 
 // Uso: migrador <carpeta del repo> --modelo claude:claude-sonnet-5-5|ollama:qwen2.5-coder:14b
 //        [--proyectos a.csproj;b.csproj] [--tests t.csproj] [--base tests-base.txt]
-//        [--iteraciones 20] [--presupuesto 3] [--destino net8.0] [--clave fichero] [--informe informe.json]
+//        [--iteraciones 20] [--presupuesto 3] [--destino net10.0] [--clave fichero] [--informe informe.json]
 var opciones = LeerOpciones(args);
 var raiz = Path.GetFullPath(args[0]);
 var modelo = opciones.GetValueOrDefault("modelo", "ollama:qwen2.5-coder:14b");
-var destino = opciones.GetValueOrDefault("destino", "net8.0");
+var destino = opciones.GetValueOrDefault("destino", "net10.0");
 var maxIteraciones = int.Parse(opciones.GetValueOrDefault("iteraciones", "20"));
 var presupuesto = decimal.Parse(opciones.GetValueOrDefault("presupuesto", "3"), System.Globalization.CultureInfo.InvariantCulture);
 var informePath = Path.GetFullPath(opciones.GetValueOrDefault("informe", Path.Combine(raiz, "migracion-informe.json")));
@@ -60,6 +60,17 @@ foreach (var p in proyectos)
 var historial = new List<object>();
 var estado = "sin terminar";
 var sinAvance = 0;
+// Avance = bajan los fallos. Compilar sin errores siempre es mejor que cualquier número de errores de compilación,
+// así que en fase de compilación se cuenta 1.000.000 + errores y en fase de tests, los tests de la base que no pasan.
+long mejorFallos = long.MaxValue;
+const int MaxSinAvance = 5;
+bool SinAvance(long fallos)
+{
+    if (fallos < mejorFallos) { mejorFallos = fallos; sinAvance = 0; return false; }
+    sinAvance++;
+    Log($"  sin avance: {sinAvance} de {MaxSinAvance} (fallos {fallos}, mejor {mejorFallos})");
+    return sinAvance >= MaxSinAvance;
+}
 int? fallanAntes = null; // tests de la base que fallaban en la última ronda de tests aceptada
 List<ResultadoTest> ultimosTests = [];
 for (var it = 1; it <= maxIteraciones; it++)
@@ -76,6 +87,7 @@ for (var it = 1; it <= maxIteraciones; it++)
     int aplicadas;
     if (errores.Count > 0)
     {
+        if (SinAvance(1_000_000L + errores.Count)) { estado = $"sin avance en {MaxSinAvance} iteraciones"; break; }
         var ficheros = errores.Where(e => e.Fichero is not null).GroupBy(e => e.Fichero!).OrderByDescending(g => g.Count()).Select(g => g.Key)
             .Concat(proyectos).ToList();
         aplicadas = await corrector.CorregirAsync("Errores de compilación", errores.Select(e => Rel(e.ToString())).ToList(), ficheros);
@@ -92,14 +104,13 @@ for (var it = 1; it <= maxIteraciones; it++)
         var fallanBase = baseTests.Count > 0 ? baseTests.Where(n => !pasan.Contains(n)).ToList() : resultados.Where(r => r.Resultado == "Failed").Select(r => r.Nombre).ToList();
         Log($"[{it}] tests: {pasan.Count} pasan, {fallanBase.Count} de la base no pasan");
         if (resultados.Count > 0 && fallanBase.Count == 0) { estado = "compila y pasan los tests"; break; }
+        if (SinAvance(fallanBase.Count)) { estado = $"sin avance en {MaxSinAvance} iteraciones"; break; }
         // Si la ronda anterior de tests empeoró el resultado, se deshace y se vuelve a probar desde el estado anterior.
         if (fallanAntes is int antes && fallanBase.Count > antes)
         {
             corrector.Deshacer($"con ellas fallaban {fallanBase.Count} tests de la base en vez de {antes}");
             historial.Add(new { iteracion = it, fase = "deshacer", fallos = fallanBase.Count, antes });
             // fallanAntes se queda igual: el código vuelve a estar como cuando fallaban "antes" tests.
-            sinAvance++;
-            if (sinAvance >= 3) { estado = "sin avance en 3 iteraciones"; break; }
             if (it == maxIteraciones) estado = "iteraciones agotadas";
             continue;
         }
@@ -123,8 +134,6 @@ for (var it = 1; it <= maxIteraciones; it++)
         aplicadas = await corrector.CorregirAsync("Tests que pasaban en .NET Framework y ahora fallan", problemas, ficheros);
         historial.Add(new { iteracion = it, fase = "tests", fallos = fallos.Count, aplicadas });
     }
-    sinAvance = aplicadas == 0 ? sinAvance + 1 : 0;
-    if (sinAvance >= 3) { estado = "sin avance en 3 iteraciones"; break; }
     if (it == maxIteraciones) estado = "iteraciones agotadas";
 }
 
