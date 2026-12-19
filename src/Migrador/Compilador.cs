@@ -64,9 +64,14 @@ public static partial class Compilador
             var nombre = r.Attribute("testName")!.Value;
             if (clase != "" && !nombre.StartsWith(clase)) nombre = clase.Split(',')[0] + "." + nombre;
             var err = r.Descendants(ns + "ErrorInfo").FirstOrDefault();
-            return new ResultadoTest(nombre, r.Attribute("outcome")!.Value, err?.Element(ns + "Message")?.Value, err?.Element(ns + "StackTrace")?.Value);
+            return new ResultadoTest(NombreCanonico(nombre), r.Attribute("outcome")!.Value, err?.Element(ns + "Message")?.Value, err?.Element(ns + "StackTrace")?.Value);
         }).ToList();
     }
+
+    // Cada versión de xUnit escribe distinto los argumentos que son listas: "System.String[]" (xUnit 1) o ["a", "b"] (xUnit 2).
+    // Para comparar con el punto de partida, cualquier lista se escribe igual.
+    public static string NombreCanonico(string nombre) =>
+        Regex.Replace(Regex.Replace(nombre, @"System\.[\w.`]+\[\]", "[…]"), @"\[[^\[\]]*\]", "[…]");
 
     public static (int Code, string Salida) Ejecutar(string exe, IEnumerable<string> args, string cwd, int minutos = 10)
     {

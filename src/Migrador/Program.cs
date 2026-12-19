@@ -27,7 +27,7 @@ var proyectos = Rutas("proyectos");
 if (proyectos.Length == 0)
     proyectos = Directory.GetFiles(raiz, "*.csproj", SearchOption.AllDirectories).Where(p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")).ToArray();
 var tests = Rutas("tests");
-var baseTests = opciones.TryGetValue("base", out var bt) ? File.ReadAllLines(bt).Where(l => l.Trim() != "").Select(l => l.Trim()).ToHashSet() : [];
+var baseTests = opciones.TryGetValue("base", out var bt) ? File.ReadAllLines(bt).Where(l => l.Trim() != "").Select(l => Compilador.NombreCanonico(l.Trim())).ToHashSet() : [];
 
 // Precios por millón de tokens (entrada, salida), de la documentación de Anthropic. El modelo local cuesta 0.
 (decimal Entrada, decimal Salida) precio = modelo switch
@@ -60,6 +60,13 @@ foreach (var p in proyectos)
 var historial = new List<object>();
 var estado = "sin terminar";
 var sinAvance = 0;
+// Un nombre pasa si alguno de sus casos pasa y ninguno falla (con NombreCanonico, varios casos de una Theory pueden compartir nombre).
+static HashSet<string> Pasan(List<ResultadoTest> rs)
+{
+    var pasan = rs.Where(r => r.Resultado == "Passed").Select(r => r.Nombre).ToHashSet();
+    pasan.ExceptWith(rs.Where(r => r.Resultado == "Failed").Select(r => r.Nombre));
+    return pasan;
+}
 // Avance = bajan los fallos. Compilar sin errores siempre es mejor que cualquier número de errores de compilación,
 // así que en fase de compilación se cuenta 1.000.000 + errores y en fase de tests, los tests de la base que no pasan.
 long mejorFallos = long.MaxValue;
@@ -100,7 +107,7 @@ for (var it = 1; it <= maxIteraciones; it++)
         foreach (var t in tests)
             resultados.AddRange(Compilador.Probar(t, Path.Combine(Path.GetDirectoryName(informePath)!, "trx", Path.GetFileNameWithoutExtension(t))).Resultados);
         ultimosTests = resultados;
-        var pasan = resultados.Where(r => r.Resultado == "Passed").Select(r => r.Nombre).ToHashSet();
+        var pasan = Pasan(resultados);
         var fallanBase = baseTests.Count > 0 ? baseTests.Where(n => !pasan.Contains(n)).ToList() : resultados.Where(r => r.Resultado == "Failed").Select(r => r.Nombre).ToList();
         Log($"[{it}] tests: {pasan.Count} pasan, {fallanBase.Count} de la base no pasan");
         if (resultados.Count > 0 && fallanBase.Count == 0) { estado = "compila y pasan los tests"; break; }
@@ -145,7 +152,7 @@ var informe = new
     costeDolares = Math.Round(Coste(), 3),
     conversion, historial,
     tests = new { total = ultimosTests.Count, pasan = ultimosTests.Count(r => r.Resultado == "Passed"), baseTotal = baseTests.Count },
-    pasanNombres = ultimosTests.Where(r => r.Resultado == "Passed").Select(r => r.Nombre).Order().ToList(),
+    pasanNombres = Pasan(ultimosTests).Order().ToList(),
 };
 File.WriteAllText(informePath, JsonSerializer.Serialize(informe, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
 Log($"Resultado: {estado}. {corrector.Llamadas} llamadas, {Coste():0.000} $, {reloj.Elapsed.TotalMinutes:0.0} min. Informe: {informePath}");

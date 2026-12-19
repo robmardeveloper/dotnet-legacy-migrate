@@ -79,6 +79,9 @@ public static class Convertidor
             var nombre = r.Attribute("Include")!.Value.Split(',')[0].Trim();
             var hint = r.Element(Ms + "HintPath")?.Value;
             if (PaquetesDeMarco.TryGetValue(nombre, out var pk)) { paquetes.TryAdd(pk.Id, pk.Version); cambios.Add($"{nombre} → paquete {pk.Id}"); }
+            // xUnit 1 enlazado como DLL del repo (sin packages.config): pasa a paquete, y más abajo se sube a xUnit 2.
+            else if (nombre.Equals("xunit", StringComparison.OrdinalIgnoreCase) || nombre.Equals("xunit.extensions", StringComparison.OrdinalIgnoreCase))
+                paquetes.TryAdd(nombre.ToLowerInvariant(), "1.x");
             else if (hint is not null && !hint.Contains("packages", StringComparison.OrdinalIgnoreCase))
                 otras.Add(new XElement("Reference", new XAttribute("Include", nombre), new XElement("HintPath", hint)));
         }
@@ -108,7 +111,20 @@ public static class Convertidor
                 }
                 paquetes.TryAdd("NUnit3TestAdapter", "4.6.0");
             }
-            else if (tests.StartsWith("xunit", StringComparison.OrdinalIgnoreCase)) paquetes.TryAdd("xunit.runner.visualstudio", "2.8.2");
+            else if (tests.StartsWith("xunit", StringComparison.OrdinalIgnoreCase))
+            {
+                // xUnit 1 no funciona con dotnet test. En xUnit 2, [Theory] y [InlineData] pasaron de xunit.extensions al paquete xunit:
+                // los "using Xunit.Extensions;" que sobren los corrige el bucle como cualquier error de compilación.
+                var xunit = paquetes.Keys.FirstOrDefault(k => k.Equals("xunit", StringComparison.OrdinalIgnoreCase));
+                if (xunit is not null && paquetes[xunit].StartsWith("1."))
+                {
+                    cambios.Add($"xunit {paquetes[xunit]} → 2.9.2 (xUnit 1 no funciona con dotnet test)");
+                    paquetes[xunit] = "2.9.2";
+                    var extensions = paquetes.Keys.FirstOrDefault(k => k.Equals("xunit.extensions", StringComparison.OrdinalIgnoreCase));
+                    if (extensions is not null) { paquetes.Remove(extensions); cambios.Add("fuera xunit.extensions (incluido en xunit 2)"); }
+                }
+                paquetes["xunit.runner.visualstudio"] = "2.8.2"; // los ejecutores antiguos (0.99, 1.x) no sirven en .NET moderno
+            }
             else { paquetes.Remove("MSTest"); paquetes.TryAdd("MSTest.TestFramework", "3.6.4"); paquetes.TryAdd("MSTest.TestAdapter", "3.6.4"); cambios.Add("MSTest antiguo → MSTest.TestFramework 3.6.4"); }
         }
         var pkgs = new XElement("ItemGroup", paquetes.OrderBy(p => p.Key).Select(p =>
