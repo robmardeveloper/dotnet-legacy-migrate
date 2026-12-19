@@ -126,7 +126,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
             {
                 var ruta = Path.GetFullPath(Path.Combine(raiz, e.Fichero));
                 var noLoVio = File.Exists(ruta) && !enseñados.Contains(ruta);
-                if (noLoVio) pedidos[ruta] = e.Buscar;
+                if (File.Exists(ruta) && (noLoVio || r.StartsWith("no encuentro"))) pedidos[ruta] = e.Buscar;
                 anteriores.Add($"Tu edición en {e.Fichero} no se aplicó: {r}." + (noLoVio ? " No te había enseñado ese fichero: ahora lo tienes abajo." : ""));
             }
         }
@@ -138,7 +138,16 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
             foreach (Match m in Regex.Matches(nota, @"[\w./\\-]+\.(?:cs|csproj|config)\b"))
             {
                 var ruta = BuscarFichero(m.Value);
-                if (ruta is null || enseñados.Contains(ruta) || pedidos.ContainsKey(ruta)) continue;
+                if (ruta is null)
+                {
+                    // Antes se ignoraba en silencio y el modelo pedía el mismo nombre ronda tras ronda.
+                    var candidatos = Candidatos(m.Value);
+                    anteriores.Add($"Nombraste {m.Value}, pero no hay un único fichero con ese nombre en el repositorio."
+                        + (candidatos.Count > 0 ? " Ficheros parecidos: " + string.Join(", ", candidatos) + ". Nombra el que quieras con su ruta exacta." : ""));
+                    log($"  no encuentro {m.Value}" + (candidatos.Count > 0 ? "; parecidos: " + string.Join(", ", candidatos) : ""));
+                    continue;
+                }
+                if (enseñados.Contains(ruta) || pedidos.ContainsKey(ruta)) continue;
                 pedidos[ruta] = "";
                 anteriores.Add($"Nombraste {Rel(ruta)}: ahora lo tienes abajo.");
                 log($"  pedido: {Rel(ruta)}");
@@ -159,6 +168,25 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         return hallados.Count == 1 ? Path.GetFullPath(hallados[0]) : null;
     }
 
+    // Ficheros del repositorio con el mismo nombre (si hay varios) o, si no hay ninguno, los que más se le parecen:
+    // los de la carpeta que nombró y los que comparten el principio del nombre.
+    List<string> Candidatos(string nombre)
+    {
+        var sep = Path.DirectorySeparatorChar;
+        var todos = Directory.EnumerateFiles(raiz, "*", SearchOption.AllDirectories)
+            .Where(p => !p.Contains($"{sep}bin{sep}") && !p.Contains($"{sep}obj{sep}") && !p.Contains($"{sep}.git{sep}"))
+            .Where(p => Path.GetExtension(p) is ".cs" or ".csproj" or ".config").ToList();
+        var buscado = Path.GetFileName(nombre);
+        var iguales = todos.Where(p => Path.GetFileName(p).Equals(buscado, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (iguales.Count > 1) return iguales.Take(10).Select(Rel).ToList();
+        int Prefijo(string a, string b) { var k = 0; while (k < a.Length && k < b.Length && char.ToLowerInvariant(a[k]) == char.ToLowerInvariant(b[k])) k++; return k; }
+        var carpeta = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(raiz, nombre)));
+        return todos
+            .Select(p => (p, puntos: Prefijo(Path.GetFileNameWithoutExtension(p), Path.GetFileNameWithoutExtension(buscado))
+                + (string.Equals(Path.GetDirectoryName(p), carpeta, StringComparison.OrdinalIgnoreCase) ? 3 : 0)))
+            .Where(x => x.puntos >= 5).OrderByDescending(x => x.puntos).Take(8).Select(x => Rel(x.p)).ToList();
+    }
+
     [GeneratedRegex(@"(?:FICHERO|FILE|ARCHIVO):\s*(?<f>[^\r\n]+)\r?\n(?:```[^\n]*\n)?<<<<<<< (?:SEARCH|BUSCAR)\r?\n(?<b>.*?)=======\r?\n(?<r>.*?)>>>>>>> (?:REPLACE|FIN)", RegexOptions.Singleline)]
     private static partial Regex Bloque();
 
@@ -173,6 +201,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         if (e.Buscar.Trim().Length == 0)
         {
             if (File.Exists(ruta)) return "el fichero ya existe";
+            if (Validar(ruta, e.Reemplazar) is { } malo) return malo;
             Directory.CreateDirectory(Path.GetDirectoryName(ruta)!);
             Guardar(ruta);
             File.WriteAllText(ruta, e.Reemplazar);
@@ -187,9 +216,11 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         var i = actual.IndexOf(buscar, StringComparison.Ordinal);
         if (i >= 0)
         {
-            if (actual.IndexOf(buscar, i + 1, StringComparison.Ordinal) >= 0) return "el texto a buscar aparece más de una vez";
-            if (buscar == poner) return "sin cambios";
-            Escribir(ruta, actual[..i] + poner + actual[(i + buscar.Length)..]);
+            if (actual.IndexOf(buscar, i + 1, StringComparison.Ordinal) >= 0) return VariasVeces(actual, buscar);
+            if (buscar == poner) return SinCambios;
+            var resultado1 = actual[..i] + poner + actual[(i + buscar.Length)..];
+            if (Validar(ruta, resultado1) is { } malo) return malo;
+            Escribir(ruta, resultado1);
             return null;
         }
         // Segundo intento: comparar línea a línea sin espacios al principio ni al final.
@@ -198,12 +229,49 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         var encontrados = new List<int>();
         for (var k = 0; k + objetivo.Length <= lineas.Length; k++)
             if (objetivo.Select((l, j) => lineas[k + j].Trim() == l).All(x => x)) encontrados.Add(k);
-        if (encontrados.Count != 1) return encontrados.Count == 0 ? "no encuentro el texto" : "el texto a buscar aparece más de una vez";
+        if (encontrados.Count != 1) return encontrados.Count == 0 ? NoEncuentro(lineas, objetivo) : $"el texto a buscar aparece {encontrados.Count} veces (líneas {string.Join(", ", encontrados.Take(5).Select(k => k + 1))}): añade líneas de alrededor para que sea único";
         var nuevas = Restaurar(lineas[encontrados[0]..(encontrados[0] + objetivo.Length)], e.Reemplazar.Replace("\r\n", "\n").TrimEnd('\n').Split('\n'));
         var resultado = lineas.Take(encontrados[0]).Concat(e.Reemplazar.Length == 0 ? [] : nuevas).Concat(lineas.Skip(encontrados[0] + objetivo.Length));
         var nuevo = string.Join(nl, resultado);
-        if (nuevo == actual) return "sin cambios";
+        if (nuevo == actual) return SinCambios;
+        if (Validar(ruta, nuevo) is { } invalido) return invalido;
         Escribir(ruta, nuevo);
+        return null;
+    }
+
+    const string SinCambios = "sin cambios: el REPLACE deja el fichero igual que estaba. Si ese cambio ya está hecho, el problema está en otra parte";
+
+    static string VariasVeces(string actual, string buscar)
+    {
+        var lineas = new List<int>();
+        for (var i = actual.IndexOf(buscar, StringComparison.Ordinal); i >= 0 && lineas.Count < 5; i = actual.IndexOf(buscar, i + 1, StringComparison.Ordinal))
+            lineas.Add(actual[..i].Count(c => c == '\n') + 1);
+        return $"el texto a buscar aparece más de una vez (empieza en las líneas {string.Join(", ", lineas)}): añade líneas de alrededor para que sea único";
+    }
+
+    // Qué líneas del SEARCH no están en el fichero, para que el modelo vea dónde se equivocó al copiar.
+    static string NoEncuentro(string[] lineas, string[] objetivo)
+    {
+        var hay = lineas.Select(l => l.Trim()).ToHashSet();
+        var faltan = objetivo.Where(l => l.Length > 0 && !hay.Contains(l)).ToList();
+        if (faltan.Count == 0) return "no encuentro el texto: todas sus líneas están en el fichero, pero no seguidas en ese orden. Copia el trozo tal cual está ahora";
+        return $"no encuentro el texto: {faltan.Count} de sus líneas no están en el fichero, por ejemplo «{Recortar(faltan[0])}»"
+            + (faltan.Count > 1 ? $" y «{Recortar(faltan[1])}»" : "") + ". Copia el trozo tal cual está ahora en el fichero";
+        static string Recortar(string s) => s.Length <= 120 ? s : s[..120] + "…";
+    }
+
+    // Un csproj que no es XML válido o con elementos fuera de su sitio no compila y gasta rondas: se rechaza antes de escribirlo.
+    static string? Validar(string ruta, string texto)
+    {
+        if (Path.GetExtension(ruta).ToLowerInvariant() is not (".csproj" or ".props" or ".targets")) return null;
+        System.Xml.Linq.XDocument doc;
+        try { doc = System.Xml.Linq.XDocument.Parse(texto); }
+        catch (System.Xml.XmlException ex) { return $"el csproj quedaría con XML no válido ({ex.Message})"; }
+        string[] items = ["PackageReference", "ProjectReference", "Reference", "Compile", "EmbeddedResource", "None", "Content"];
+        var mal = doc.Descendants().FirstOrDefault(x => items.Contains(x.Name.LocalName) && x.Parent?.Name.LocalName != "ItemGroup");
+        if (mal is not null) return $"<{mal.Name.LocalName}> quedaría dentro de <{mal.Parent?.Name.LocalName}>: tiene que ir dentro de un <ItemGroup>";
+        if (doc.Descendants().Any(x => x.Name.LocalName == "DefineConstants" && Regex.IsMatch(x.Value, @"(^|;)\s*NETFRAMEWORK\s*(;|$)")))
+            return "no definas NETFRAMEWORK a mano: el SDK lo define solo al compilar para .NET Framework, y así se compilaría el código antiguo";
         return null;
     }
 
@@ -226,7 +294,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
     // Conserva la marca BOM si el fichero la tenía, para que el diff solo muestre los cambios reales.
     // Respeta la codificación original: UTF-8 con o sin BOM o, si el fichero no es UTF-8 válido (código antiguo en Windows-1252),
     // Latin1, que lee y escribe cada byte tal cual y así no estropea los caracteres que el modelo no toca.
-    static Encoding Codificacion(string ruta)
+    internal static Encoding Codificacion(string ruta)
     {
         var bytes = File.ReadAllBytes(ruta);
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) return new UTF8Encoding(true);

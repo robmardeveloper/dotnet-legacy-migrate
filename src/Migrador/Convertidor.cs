@@ -108,6 +108,9 @@ public static class Convertidor
                         items.Add(new XElement("Compile", new XAttribute("Include", CompatNUnit2Fichero)));
                         cambios.Add($"{CompatNUnit2Fichero}: atributo [ExpectedException] de compatibilidad con NUnit 2");
                     }
+                    // NUnit 3 cambió [TestCase(..., Result = x)] por ExpectedResult: se renombra sin modelo, no cambia lo que comprueba.
+                    var renombrados = RenombrarResult(dir);
+                    if (renombrados > 0) cambios.Add($"[TestCase(Result = ...)] → ExpectedResult en {renombrados} ficheros");
                 }
                 paquetes.TryAdd("NUnit3TestAdapter", "4.6.0");
             }
@@ -188,6 +191,46 @@ public static class Convertidor
             }
         }
         """;
+
+    // "Result =" dentro de un atributo [TestCase(...)] de una línea pasa a "ExpectedResult =". Conserva la codificación de cada fichero.
+    static int RenombrarResult(string dir)
+    {
+        var n = 0;
+        foreach (var f in Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories))
+        {
+            var cod = Corrector.Codificacion(f);
+            var texto = File.ReadAllText(f, cod);
+            var nuevo = System.Text.RegularExpressions.Regex.Replace(texto, @"(?<=\[\s*TestCase\s*\([^\r\n]*?)\bResult(?=\s*=[^=])", "ExpectedResult");
+            if (nuevo == texto) continue;
+            File.WriteAllText(f, nuevo, cod);
+            n++;
+        }
+        return n;
+    }
+
+    // NU1605 (bajada de versión de un paquete): la referencia directa con la versión baja pasa a la alta que pide otra dependencia.
+    public static List<string> ArreglarBajadas(IEnumerable<string> mensajes, IEnumerable<string> proyectos)
+    {
+        var cambios = new List<string>();
+        foreach (var m in mensajes)
+        {
+            var b = System.Text.RegularExpressions.Regex.Match(m, @"downgrade: (?<id>[\w.\-]+) from (?<alta>[\w.\-]+) to (?<baja>[\w.\-]+)");
+            if (!b.Success) continue;
+            var (id, alta, baja) = (b.Groups["id"].Value, b.Groups["alta"].Value.TrimEnd('.'), b.Groups["baja"].Value.TrimEnd('.'));
+            foreach (var p in proyectos)
+            {
+                var doc = XDocument.Load(p, LoadOptions.PreserveWhitespace);
+                var refs = doc.Descendants().Where(e => e.Name.LocalName == "PackageReference"
+                    && string.Equals(e.Attribute("Include")?.Value, id, StringComparison.OrdinalIgnoreCase)
+                    && e.Attribute("Version")?.Value == baja).ToList();
+                if (refs.Count == 0) continue;
+                foreach (var r in refs) r.SetAttributeValue("Version", alta);
+                doc.Save(p);
+                cambios.Add($"{Path.GetFileName(p)}: {id} {baja} → {alta} (NU1605)");
+            }
+        }
+        return cambios.Distinct().ToList();
+    }
 
     static XElement SinEspacio(XElement e) =>
         new(e.Name.LocalName, e.Attributes(), e.Nodes().Select(n => n is XElement c ? SinEspacio(c) : n));

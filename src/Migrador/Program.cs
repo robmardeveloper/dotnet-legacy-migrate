@@ -94,6 +94,15 @@ for (var it = 1; it <= maxIteraciones; it++)
     int aplicadas;
     if (errores.Count > 0)
     {
+        // Bajadas de versión de un paquete (NU1605): se arreglan sin modelo y se vuelve a compilar.
+        var bajadas = Convertidor.ArreglarBajadas(errores.Where(e => e.Codigo == "NU1605").Select(e => e.Mensaje), proyectos);
+        if (bajadas.Count > 0)
+        {
+            foreach (var b in bajadas) Log("  " + b);
+            historial.Add(new { iteracion = it, fase = "regla", cambios = bajadas });
+            if (it == maxIteraciones) estado = "iteraciones agotadas";
+            continue;
+        }
         if (SinAvance(1_000_000L + errores.Count)) { estado = $"sin avance en {MaxSinAvance} iteraciones"; break; }
         var ficheros = errores.Where(e => e.Fichero is not null).GroupBy(e => e.Fichero!).OrderByDescending(g => g.Count()).Select(g => g.Key)
             .Concat(proyectos).ToList();
