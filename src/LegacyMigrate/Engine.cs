@@ -25,6 +25,7 @@ public sealed class Engine(Fixer fixer, string root, IReadOnlyList<string> proje
     IReadOnlySet<string> baselineTests, string outputFolder, Action<string> log)
 {
     public const int MaxWithoutProgress = 5;
+    public const string OutOfMemory = "the machine ran out of memory while building (not a code error): free memory and run it again";
     public Action<string>? OnImprovement { get; init; }
     public Func<List<string>>? GuardProblems { get; init; }
     public Func<bool>? BudgetExhausted { get; init; }
@@ -104,6 +105,13 @@ public sealed class Engine(Fixer fixer, string root, IReadOnlyList<string> proje
             Turns = it;
             var errors = Build();
             log($"[{it}] build: {errors.Count} distinct errors, cost {Cost?.Invoke() ?? 0:0.000} $");
+            if (Builder.MachineOutOfMemory(errors))
+            {
+                Last = new(errors, [], []);
+                Status = OutOfMemory;
+                History.Add(new { turn = it, phase = "out of memory" });
+                break;
+            }
             int applied;
             if (errors.Count > 0)
             {

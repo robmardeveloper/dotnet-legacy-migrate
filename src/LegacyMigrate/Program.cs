@@ -199,7 +199,9 @@ await engine.Run(maxTurns);
 
 // 6. Final state: what is saved on the branch must have been measured.
 Measurement final;
-if (engine.Success)
+if (engine.Status == Engine.OutOfMemory)
+    final = engine.Last!; // building again would run out of memory again: the branch keeps the last commit as it is.
+else if (engine.Success)
 {
     final = engine.Last!;
     git.Commit($"Final turn: {(tests.Count == 0 ? "builds" : "builds and every baseline test passes")}", untrackedAtStart);
@@ -248,6 +250,7 @@ File.WriteAllText(Path.Combine(workFolder, "report.json"), JsonSerializer.Serial
 Log($"Result: {status}. Test guard: {guard.Verdict} ({guard.BaselinePassingAfter} of {guard.BaselineTests} tests). " +
     $"{fixer.Calls} calls, {Cost():0.000} $, {clock.Elapsed.TotalMinutes:0.0} min.");
 Log($"Branch {branch} with the report in MIGRATION-REPORT.md. To go back: git checkout {sourceBranch ?? baseCommit[..10]}");
+if (status == Engine.OutOfMemory) return 2;
 return engine.Success && guard.Verdict != "not clean" ? 0 : 1;
 
 string Rel(string s) { var r = Path.GetRelativePath(root, s); return r == "." ? "" : r; }

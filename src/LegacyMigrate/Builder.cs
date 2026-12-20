@@ -41,6 +41,13 @@ public static partial class Builder
         return (code == 0 && errors.Count == 0, errors, output);
     }
 
+    /// <summary>
+    /// The build failed because the machine ran out of memory, not because of the code: MSBuild or NuGet throw
+    /// OutOfMemoryException, or Windows cannot grow the paging file. The model cannot fix that.
+    /// </summary>
+    public static bool MachineOutOfMemory(IEnumerable<BuildError> errors) =>
+        errors.Any(e => e.Message.Contains("System.OutOfMemoryException") || e.Message.Contains("paging file is too small", StringComparison.OrdinalIgnoreCase));
+
     public static (bool Ok, List<TestResult> Results, string Output) Test(string testProject, string resultsFolder)
     {
         if (Directory.Exists(resultsFolder)) Directory.Delete(resultsFolder, true);
