@@ -1,5 +1,7 @@
 # dotnet legacy-migrate
 
+[![CI](https://github.com/robmardeveloper/dotnet-legacy-migrate/actions/workflows/ci.yml/badge.svg)](https://github.com/robmardeveloper/dotnet-legacy-migrate/actions/workflows/ci.yml)
+
 A command-line tool that migrates .NET Framework class libraries to modern .NET (net10.0 by default) and proves the result with the library's own tests. It runs on Windows, because it builds the original code on .NET Framework first.
 
 It converts the projects without a model, then lets a model fix what no longer builds or passes, one turn at a time. It works on a new git branch and never changes a test without telling you. At the end it leaves a `MIGRATION-REPORT.md` on the branch with what changed, why, and what you should review by hand.

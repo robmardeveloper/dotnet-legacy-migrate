@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Windows, because the tool builds the original code on .NET Framework.
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build src/LegacyMigrate -c Release -warnaserror
+
+      - name: Pack
+        run: dotnet pack src/LegacyMigrate -c Release --no-build
+
+      - name: Vulnerable packages
+        shell: bash
+        run: |
+          dotnet list src/LegacyMigrate package --vulnerable --include-transitive | tee vulnerable.txt
+          if grep -q "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
