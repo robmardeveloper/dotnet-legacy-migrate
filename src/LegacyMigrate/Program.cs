@@ -248,7 +248,7 @@ var technical = new
 };
 File.WriteAllText(Path.Combine(workFolder, "report.json"), JsonSerializer.Serialize(technical, json));
 Log($"Result: {status}. Test guard: {guard.Verdict} ({guard.BaselinePassingAfter} of {guard.BaselineTests} tests). " +
-    $"{fixer.Calls} calls, ${Cost():0.000}, {clock.Elapsed.TotalMinutes:0.0} min.");
+    $"{Measurement.Plural(fixer.Calls, "call", "calls")}, ${Cost():0.000}, {clock.Elapsed.TotalMinutes:0.0} min.");
 Log($"Branch {branch} with the report in MIGRATION-REPORT.md. To go back: git checkout {sourceBranch ?? baseCommit[..10]}");
 if (status == Engine.OutOfMemory) return 2;
 return engine.Success && guard.Verdict != "not clean" ? 0 : 1;

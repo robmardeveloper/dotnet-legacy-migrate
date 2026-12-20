@@ -80,7 +80,7 @@ public static partial class Baseline
             if (rs.Count == 0) return Fail($"vstest found no tests in {Path.GetFileName(dll)}");
             passing.UnionWith(these);
         }
-        return new(passing, $"{passing.Count} tests pass on .NET Framework 4.8");
+        return new(passing, $"{Measurement.Plural(passing.Count, "test passes", "tests pass")} on .NET Framework 4.8");
     }
 
     static Result Fail(string reason) => new(null, reason);

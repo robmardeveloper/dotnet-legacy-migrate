@@ -147,7 +147,7 @@ public static class Converter
         if (keepOriginals) File.Copy(csproj, csproj + ".original", overwrite: true);
         new XDocument(project).Save(csproj);
         if (File.Exists(pc)) { if (keepOriginals) File.Move(pc, pc + ".original", overwrite: true); else File.Delete(pc); }
-        changes.Insert(0, $"{Path.GetFileName(csproj)}: SDK format, target {target}, {packages.Count} packages");
+        changes.Insert(0, $"{Path.GetFileName(csproj)}: SDK format, target {target}, {Measurement.Plural(packages.Count, "package", "packages")}");
         foreach (var c in changes) log(c);
         return changes;
     }
