@@ -142,17 +142,23 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
             log("  " + note.Trim());
             Notes.Add(note.Trim());
             previous.Add("Your note: " + note.Trim());
-            // Files it names in the note and did not have in front of it: they are shown in the next round.
-            foreach (Match m in Regex.Matches(note, @"[\w./\\-]+\.(?:cs|csproj|config)\b"))
+        }
+        // Files it names in its note and did not have in front of it: they are shown in the next round.
+        // The note often goes on over several lines with a list of files, so everything from the first NOTE: to the end counts (edits left out).
+        var outsideEdits = Block().Replace(answer.Text, "");
+        var noteStart = Regex.Match(outsideEdits, @"^[ \t]*NOTE:", RegexOptions.Multiline);
+        if (noteStart.Success)
+        {
+            foreach (var name in Regex.Matches(outsideEdits[noteStart.Index..], @"[\w./\\-]+\.(?:cs|csproj|config)\b").Select(m => m.Value).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                var path = FindFile(m.Value);
+                var path = FindFile(name);
                 if (path is null)
                 {
                     // This used to be ignored silently, and the model asked for the same name round after round.
-                    var candidates = Candidates(m.Value);
-                    previous.Add($"You named {m.Value}, but there is no single file with that name in the repository."
+                    var candidates = Candidates(name);
+                    previous.Add($"You named {name}, but there is no single file with that name in the repository."
                         + (candidates.Count > 0 ? " Similar files: " + string.Join(", ", candidates) + ". Name the one you want with its exact path." : ""));
-                    log($"  cannot find {m.Value}" + (candidates.Count > 0 ? ", similar: " + string.Join(", ", candidates) : ""));
+                    log($"  cannot find {name}" + (candidates.Count > 0 ? ", similar: " + string.Join(", ", candidates) : ""));
                     continue;
                 }
                 if (shown.Contains(path) || requested.ContainsKey(path)) continue;
