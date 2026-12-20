@@ -18,6 +18,10 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
     public string? CarpetaRespuestas { get; set; }
     // Copia de cada fichero antes de la primera edición de la última ronda (null si el fichero no existía), para poder deshacerla.
     readonly Dictionary<string, byte[]?> copia = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Los ficheros que ha editado la última ronda.</summary>
+    public IReadOnlyCollection<string> EditadosEnLaRonda => copia.Keys;
+    /// <summary>Las líneas NOTA: de todas las respuestas, para el informe.</summary>
+    public List<string> Notas { get; } = [];
 
     void Guardar(string ruta)
     {
@@ -136,6 +140,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         foreach (var nota in respuesta.Text.Split('\n').Where(l => l.TrimStart().StartsWith("NOTA:")))
         {
             log("  " + nota.Trim());
+            Notas.Add(nota.Trim());
             anteriores.Add("Tu nota: " + nota.Trim());
             // Ficheros que nombra en la nota y no tenía delante: se le enseñan en la ronda siguiente.
             foreach (Match m in Regex.Matches(nota, @"[\w./\\-]+\.(?:cs|csproj|config)\b"))

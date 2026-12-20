@@ -28,7 +28,7 @@ public static class Convertidor
 
     public static bool EsAntiguo(string csproj) => XDocument.Load(csproj).Root?.Attribute("Sdk") is null;
 
-    public static List<string> Convertir(string csproj, string destino, Action<string> log)
+    public static List<string> Convertir(string csproj, string destino, Action<string> log, bool guardarOriginales = true)
     {
         var cambios = new List<string>();
         var doc = XDocument.Load(csproj);
@@ -142,9 +142,10 @@ public static class Convertidor
         if (otras.Count > 0) nuevo.Add(new XElement("ItemGroup", otras));
         foreach (var g in nuevo.Elements("ItemGroup").Where(g => !g.HasElements).ToList()) g.Remove();
 
-        File.Copy(csproj, csproj + ".original", overwrite: true);
+        // Con git no hacen falta copias: el original está en el commit de partida.
+        if (guardarOriginales) File.Copy(csproj, csproj + ".original", overwrite: true);
         new XDocument(nuevo).Save(csproj);
-        if (File.Exists(pc)) File.Move(pc, pc + ".original", overwrite: true);
+        if (File.Exists(pc)) { if (guardarOriginales) File.Move(pc, pc + ".original", overwrite: true); else File.Delete(pc); }
         cambios.Insert(0, $"{Path.GetFileName(csproj)}: formato SDK, destino {destino}, {paquetes.Count} paquetes");
         foreach (var c in cambios) log(c);
         return cambios;

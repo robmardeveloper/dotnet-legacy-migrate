@@ -7,6 +7,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>migrador</AssemblyName>
     <RootNamespace>Migrador</RootNamespace>
+    <!-- Herramienta de dotnet: se instala con "dotnet tool install" y se usa como "dotnet legacy-migrate". -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>dotnet-legacy-migrate</ToolCommandName>
+    <PackageId>dotnet-legacy-migrate</PackageId>
+    <Version>0.1.0</Version>
+    <PackageOutputPath>../../nupkg</PackageOutputPath>
   </PropertyGroup>
 
   <ItemGroup>
