@@ -5,9 +5,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>migrador</AssemblyName>
-    <RootNamespace>Migrador</RootNamespace>
-    <!-- Herramienta de dotnet: se instala con "dotnet tool install" y se usa como "dotnet legacy-migrate". -->
+    <AssemblyName>legacy-migrate</AssemblyName>
+    <RootNamespace>LegacyMigrate</RootNamespace>
+    <!-- A dotnet tool: installed with "dotnet tool install" and used as "dotnet legacy-migrate". -->
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>dotnet-legacy-migrate</ToolCommandName>
     <PackageId>dotnet-legacy-migrate</PackageId>
