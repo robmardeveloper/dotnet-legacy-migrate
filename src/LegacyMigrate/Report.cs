@@ -64,9 +64,9 @@ public static class Report
             s.AppendLine("New files in the test folders: " + string.Join(", ", d.Guard.NewTestFiles.Select(f => $"`{f}`")) + ".").AppendLine();
         if (d.Guard.LinesToReview.Count > 0)
         {
-            s.AppendLine("Test lines that change (removed with -, added with +):").AppendLine().AppendLine("```diff");
+            s.AppendLine("Test lines that change (removed with -, added with +, with two unchanged lines around them):").AppendLine().AppendLine("```diff");
             s.Length -= "```diff".Length + Environment.NewLine.Length;
-            foreach (var g in d.Guard.LinesToReview.Select(Split).GroupBy(x => x.File))
+            foreach (var g in (d.Guard.ReviewDiff ?? d.Guard.LinesToReview).Select(Split).GroupBy(x => x.File))
             {
                 s.AppendLine($"`{g.Key}`:").AppendLine().AppendLine("```diff");
                 foreach (var x in g) s.AppendLine(x.Line);
@@ -114,8 +114,8 @@ public static class Report
     /// </summary>
     public static List<string> DistinctNotes(IEnumerable<string> notes)
     {
-        static HashSet<string> Words(string n) => System.Text.RegularExpressions.Regex.Matches(n.ToLowerInvariant(), @"[a-z0-9_.]{3,}").Select(m => m.Value).ToHashSet();
-        var list = notes.Select(n => n.Replace("NOTE:", "").Trim()).Where(n => n.Length > 0).ToList();
+        static HashSet<string> Words(string n) => System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Replace(n, @"^Turn \d+: ", "").ToLowerInvariant(), @"[a-z0-9_.]{3,}").Select(m => m.Value).ToHashSet();
+        var list = notes.Select(n => n.Replace("NOTE: ", "").Replace("NOTE:", "").Trim()).Where(n => n.Length > 0).ToList();
         var words = list.Select(Words).ToList();
         bool Similar(int a, int b) => words[a].Count > 0 && words[b].Count > 0 &&
             words[a].Intersect(words[b]).Count() * 2 > Math.Min(words[a].Count, words[b].Count);

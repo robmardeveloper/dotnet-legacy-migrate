@@ -104,6 +104,7 @@ public sealed class Engine(Fixer fixer, string root, IReadOnlyList<string> proje
         {
             if (BudgetExhausted?.Invoke() == true) { Status = "budget exhausted"; break; }
             Turns = it;
+            fixer.Turn = it;
             var errors = Build();
             log($"[{it}] build: {Measurement.Plural(errors.Count, "distinct error", "distinct errors")}, cost ${Cost?.Invoke() ?? 0:0.000}");
             if (Builder.MachineOutOfMemory(errors))

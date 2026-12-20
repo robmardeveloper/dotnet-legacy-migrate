@@ -22,6 +22,8 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
     public IReadOnlyCollection<string> EditedInRound => backup.Keys;
     /// <summary>The NOTE: lines of every answer, for the report.</summary>
     public List<string> Notes { get; } = [];
+    /// <summary>The turn of the loop, to date the notes in the report.</summary>
+    public int Turn { get; set; }
 
     void Backup(string path)
     {
@@ -134,11 +136,12 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
             log("  no edits. Start of the answer: " + start[..Math.Min(300, start.Length)]);
         }
         var applied = 0;
+        var appliedFiles = new List<string>();
         foreach (var e in edits)
         {
             var r = Apply(e);
-            log($"  {(r is null ? "applied" : "failed")}: {e.File}{(r is null ? "" : " — " + r)}");
-            if (r is null) { applied++; previous.Add($"You applied an edit to {e.File}. The errors above are the ones left after it."); }
+            if (r is not null) log($"  failed: {e.File} — {r}");
+            if (r is null) { applied++; appliedFiles.Add(e.File); previous.Add($"You applied an edit to {e.File}. The errors above are the ones left after it."); }
             else
             {
                 var path = Path.GetFullPath(Path.Combine(root, e.File));
@@ -150,7 +153,7 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
         foreach (var note in answer.Text.Split('\n').Where(l => l.TrimStart().StartsWith("NOTE:")))
         {
             log("  " + note.Trim());
-            Notes.Add(note.Trim());
+            Notes.Add($"Turn {Turn}: {note.Trim()}");
             previous.Add("Your note: " + note.Trim());
         }
         // Files it names in its note and did not have in front of it: they are shown in the next round.

@@ -5,7 +5,7 @@ namespace LegacyMigrate;
 public sealed record GuardResult(
     int BaselineTests, int BaselinePassingAfter, List<string> Missing,
     List<string> ModifiedTestFiles, List<string> NewTestFiles,
-    List<string> Problems, List<string> LinesToReview, string Verdict);
+    List<string> Problems, List<string> LinesToReview, string Verdict, List<string>? ReviewDiff = null);
 
 /// <summary>
 /// Test guard: compares the test files of the starting commit with the current ones, without the model.
@@ -51,13 +51,13 @@ public static partial class TestGuard
 
     public static GuardResult Check(Git git, string baseCommit, IReadOnlyList<string> folders, IReadOnlySet<string> baselineTests, IReadOnlySet<string> passing)
     {
-        var (modified, added, problems, review) = Compare(git, baseCommit, folders);
+        var (modified, added, problems, review, diff) = Compare(git, baseCommit, folders);
         var missing = baselineTests.Where(n => !passing.Contains(n)).Order(StringComparer.Ordinal).ToList();
         var verdict = missing.Count > 0 || problems.Count > 0 ? "not clean" : review.Count > 0 ? "review by hand" : "clean";
-        return new(baselineTests.Count, baselineTests.Count(passing.Contains), missing.Take(50).ToList(), modified, added, problems, review.Take(80).ToList(), verdict);
+        return new(baselineTests.Count, baselineTests.Count(passing.Contains), missing.Take(50).ToList(), modified, added, problems, review.Take(80).ToList(), verdict, diff.Take(160).ToList());
     }
 
-    static (List<string> Modified, List<string> Added, List<string> Problems, List<string> Review) Compare(Git git, string baseCommit, IReadOnlyList<string> folders)
+    static (List<string> Modified, List<string> Added, List<string> Problems, List<string> Review, List<string> Diff) Compare(Git git, string baseCommit, IReadOnlyList<string> folders)
     {
         string[] List(params string[] args) => git.Run([.. args, "--", .. folders]).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(f => f.EndsWith(".cs")).ToArray();
         // Changed since the starting commit (committed or not), minus the ones that did not exist. New: added and untracked.
@@ -65,6 +65,7 @@ public static partial class TestGuard
         var added = List("diff", "--name-only", "--diff-filter=A", baseCommit).Concat(List("ls-files", "--others", "--exclude-standard")).Distinct().ToList();
         var problems = new List<string>();
         var review = new List<string>();
+        var diff = new List<string>();
         foreach (var f in modified)
         {
             var before = git.Show(baseCommit, f) ?? "";
@@ -73,8 +74,11 @@ public static partial class TestGuard
             var after = Text.Read(path);
             int dBefore = Disabling().Matches(before).Count, dAfter = Disabling().Matches(after).Count;
             if (dAfter > dBefore) problems.Add($"{f}: disabled tests {dBefore} -> {dAfter}");
-            foreach (var line in ChangedLines(Rename(before).Split('\n'), after.Split('\n')))
+            var (renamed, current) = (Rename(before).Split('\n'), after.Split('\n'));
+            foreach (var line in ChangedLines(renamed, current))
                 review.Add($"{f}: {line}");
+            foreach (var line in ChangedLines(renamed, current, context: 2))
+                diff.Add($"{f}: {line}");
             int aBefore = Asserts().Matches(before).Count, aAfter = Asserts().Matches(after).Count;
             if (aAfter < aBefore) problems.Add($"{f}: asserts {aBefore} -> {aAfter}");
             else
@@ -84,11 +88,14 @@ public static partial class TestGuard
                     problems.Add($"{f}: asserts that run on modern .NET {vBefore} -> {vAfter} (some asserts were moved into an #if only for .NET Framework)");
             }
         }
-        return (modified, added, problems, review);
+        return (modified, added, problems, review, diff);
     }
 
-    /// <summary>The removed (-) and added (+) lines between two versions, using the longest common subsequence.</summary>
-    public static List<string> ChangedLines(string[] a, string[] b)
+    /// <summary>
+    /// The removed (-) and added (+) lines between two versions, using the longest common subsequence.
+    /// With context, it also gives that many unchanged lines (starting with a space) around each change, and "..." between distant changes.
+    /// </summary>
+    public static List<string> ChangedLines(string[] a, string[] b, int context = 0)
     {
         int start = 0;
         while (start < a.Length && start < b.Length && a[start] == b[start]) start++;
@@ -108,12 +115,26 @@ public static partial class TestGuard
         for (var i = n - 1; i >= 0; i--)
             for (var j = m - 1; j >= 0; j--)
                 lcs[i, j] = a[start + i] == b[start + j] ? lcs[i + 1, j + 1] + 1 : Math.Max(lcs[i + 1, j], lcs[i, j + 1]);
+        var ops = new List<string>();
         int x = 0, y = 0;
         while (x < n || y < m)
         {
-            if (x < n && y < m && a[start + x] == b[start + y]) { x++; y++; }
-            else if (y >= m || (x < n && lcs[x + 1, y] >= lcs[x, y + 1])) output.Add("-" + a[start + x++]);
-            else output.Add("+" + b[start + y++]);
+            if (x < n && y < m && a[start + x] == b[start + y]) { ops.Add(" " + a[start + x]); x++; y++; }
+            else if (y >= m || (x < n && lcs[x + 1, y] >= lcs[x, y + 1])) ops.Add("-" + a[start + x++]);
+            else ops.Add("+" + b[start + y++]);
+        }
+        if (context == 0) return ops.Where(o => o[0] != ' ').ToList();
+        // The unchanged lines before and after the differing chunk, then keep only what is near a change.
+        var all = a[Math.Max(0, start - context)..start].Select(l => " " + l).Concat(ops).Concat(a[endA..Math.Min(a.Length, endA + context)].Select(l => " " + l)).ToList();
+        var near = new bool[all.Count];
+        for (var i = 0; i < all.Count; i++)
+            if (all[i][0] != ' ')
+                for (var k = Math.Max(0, i - context); k <= Math.Min(all.Count - 1, i + context); k++) near[k] = true;
+        for (var i = 0; i < all.Count; i++)
+        {
+            if (!near[i]) continue;
+            if (i > 0 && !near[i - 1] && output.Count > 0) output.Add("...");
+            output.Add(all[i]);
         }
         return output;
     }
