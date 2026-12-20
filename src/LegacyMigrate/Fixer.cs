@@ -40,8 +40,18 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
         backup.Clear();
     }
 
-    const string SystemPrompt = """
-        You are a .NET engineer migrating libraries from .NET Framework to .NET 8.
+    /// <summary>The target framework moniker, for the instructions to the model.</summary>
+    public string Target { get; init; } = "net10.0";
+
+    /// <summary>"net10.0" → ".NET 10 (net10.0)", so the model works with the real target.</summary>
+    public static string TargetName(string tfm) =>
+        System.Text.RegularExpressions.Regex.Match(tfm, @"^net(\d+)\.(\d+)") is { Success: true } m
+            ? $".NET {m.Groups[1].Value}{(m.Groups[2].Value == "0" ? "" : "." + m.Groups[2].Value)} ({tfm})" : tfm;
+
+    string SystemPrompt => SystemPromptTemplate.Replace("{target}", TargetName(Target));
+
+    const string SystemPromptTemplate = """
+        You are a .NET engineer migrating libraries from .NET Framework to {target}.
         You receive build or test errors and the affected code. You return ONLY edits, in this exact format, one or more:
 
         FILE: path/relative/to/repo.cs
@@ -54,7 +64,7 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
         Rules:
         - The SEARCH block must copy the current text as is, with a few lines so it is unique.
         - To create a new file, leave SEARCH empty.
-        - Fix the cause: replace the .NET Framework API with the .NET 8 equivalent, add a PackageReference to the csproj, or wrap with #if NETFRAMEWORK only if there is no equivalent.
+        - Fix the cause: replace the .NET Framework API with the {target} equivalent, add a PackageReference to the csproj, or wrap with #if NETFRAMEWORK only if there is no equivalent.
         - Do not delete tests, do not add [Ignore] or Skip, do not change what the asserts check. If a test fails, fix the library code.
         - The test framework has already been updated in the csproj (NUnit 2 to NUnit 3, xUnit 1 to xUnit 2, old MSTest to modern MSTest). NUnit 2's [ExpectedException] already works through a compatibility attribute added to the project: do not touch it. If a test uses other syntax that no longer exists, change it to the equivalent without changing what it checks.
         - Any package you add must exist on nuget.org in that version. Do not invent packages or native functions.

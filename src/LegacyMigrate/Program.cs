@@ -182,8 +182,8 @@ git.Commit($"Conversion to {target} without the model: SDK format, packages and 
 var (chat, temperature) = CreateClient(model, apiKey);
 // The local model works with a 32k context: shorter prompts and capped output so it is not truncated.
 var fixer = model.StartsWith("ollama:")
-    ? new Fixer(chat, root, Log, temperature, maxProblems: 20, maxChars: 24_000, maxOutput: 4096)
-    : new Fixer(chat, root, Log, temperature);
+    ? new Fixer(chat, root, Log, temperature, maxProblems: 20, maxChars: 24_000, maxOutput: 4096) { Target = target }
+    : new Fixer(chat, root, Log, temperature) { Target = target };
 fixer.AnswersFolder = Path.Combine(workFolder, "answers");
 decimal Cost() => (fixer.InputTokens * price.Value.Input + fixer.OutputTokens * price.Value.Output) / 1_000_000m;
 var testFolders = tests.Select(t => Rel(Path.GetDirectoryName(t)!).Replace('\\', '/')).Select(c => c == "" ? "." : c).Distinct().ToList();
