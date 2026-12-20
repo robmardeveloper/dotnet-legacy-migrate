@@ -150,6 +150,8 @@ public sealed partial class Fixer(IChatClient chat, string root, Action<string> 
                 previous.Add($"Your edit to {e.File} was not applied: {r}." + (notSeen ? " I had not shown you that file: you have it below now." : ""));
             }
         }
+        foreach (var g in appliedFiles.GroupBy(f => f))
+            log(g.Count() == 1 ? $"  applied: {g.Key}" : $"  applied {g.Count()} edits: {g.Key}");
         foreach (var note in answer.Text.Split('\n').Where(l => l.TrimStart().StartsWith("NOTE:")))
         {
             log("  " + note.Trim());
