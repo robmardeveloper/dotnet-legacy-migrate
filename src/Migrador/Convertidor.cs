@@ -48,8 +48,13 @@ public static class Convertidor
             new XElement("ImplicitUsings", "disable"),
             new XElement("TreatWarningsAsErrors", "false"),
             new XElement("NoWarn", "$(NoWarn);NU1701;CS0618;SYSLIB0011;SYSLIB0014"));
+        // Una clave .pfx tiene contraseña y dotnet build no la pide: el proyecto no compilaría. Se quita la firma y se avisa
+        // (el ensamblado sale sin nombre seguro). Una .snk no tiene contraseña y se conserva.
+        var clave = Prop("AssemblyOriginatorKeyFile");
+        var sinFirma = clave is not null && clave.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase);
+        if (sinFirma) cambios.Add($"{Path.GetFileName(csproj)}: sin firma (la clave {clave} tiene contraseña y dotnet build no la pide); el ensamblado sale sin nombre seguro");
         foreach (var n in new[] { "AssemblyName", "RootNamespace", "AllowUnsafeBlocks", "SignAssembly", "AssemblyOriginatorKeyFile" })
-            if (Prop(n) is { } v) pg.Add(new XElement(n, v));
+            if (Prop(n) is { } v && !(sinFirma && n is "SignAssembly" or "AssemblyOriginatorKeyFile")) pg.Add(new XElement(n, v));
         if (Prop("OutputType") is { } ot && !ot.Equals("Library", StringComparison.OrdinalIgnoreCase)) pg.Add(new XElement("OutputType", ot));
         if (simbolos.Count > 0) pg.Add(new XElement("DefineConstants", "$(DefineConstants);" + string.Join(';', simbolos)));
 
@@ -148,28 +153,39 @@ public static class Convertidor
     const string CompatNUnit2Fichero = "MigradorCompatNUnit2.cs";
 
     const string CompatNUnit2 = """
-        // Añadido por el migrador: NUnit 3 quitó [ExpectedException]. Mismo comportamiento que en NUnit 2 (tipo exacto).
+        // Añadido por el migrador: NUnit 3 quitó [ExpectedException]. Mismo comportamiento que en NUnit 2.
         // Basado en el ejemplo de la documentación de NUnit para recuperar el atributo con IWrapTestMethod.
         using System;
+        using System.Text.RegularExpressions;
         using NUnit.Framework.Interfaces;
         using NUnit.Framework.Internal;
         using NUnit.Framework.Internal.Commands;
 
         namespace NUnit.Framework
         {
+            public enum MessageMatch { Exact, Contains, Regex, StartsWith }
+
             [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
             public sealed class ExpectedExceptionAttribute : NUnitAttribute, IWrapTestMethod
             {
-                private readonly Type _tipo;
-                public ExpectedExceptionAttribute(Type tipo) { _tipo = tipo; }
+                // Sin tipo ni nombre vale cualquier excepción, como en NUnit 2. Con tipo o nombre, tiene que ser exactamente esa.
+                public ExpectedExceptionAttribute() { }
+                public ExpectedExceptionAttribute(Type exceptionType) { ExpectedException = exceptionType; }
+                public ExpectedExceptionAttribute(string exceptionName) { ExpectedExceptionName = exceptionName; }
+                public ExpectedExceptionAttribute(Type exceptionType, string expectedMessage) { ExpectedException = exceptionType; ExpectedMessage = expectedMessage; }
+
+                public Type ExpectedException { get; set; }
+                public string ExpectedExceptionName { get; set; }
                 public string ExpectedMessage { get; set; }
-                public TestCommand Wrap(TestCommand command) => new Comando(command, _tipo, ExpectedMessage);
+                public MessageMatch MatchType { get; set; }
+                public string UserMessage { get; set; }
+
+                public TestCommand Wrap(TestCommand command) => new Comando(command, this);
 
                 private sealed class Comando : DelegatingTestCommand
                 {
-                    private readonly Type _tipo;
-                    private readonly string _mensaje;
-                    public Comando(TestCommand inner, Type tipo, string mensaje) : base(inner) { _tipo = tipo; _mensaje = mensaje; }
+                    private readonly ExpectedExceptionAttribute _a;
+                    public Comando(TestCommand inner, ExpectedExceptionAttribute a) : base(inner) { _a = a; }
 
                     public override TestResult Execute(TestExecutionContext context)
                     {
@@ -177,15 +193,29 @@ public static class Convertidor
                         try { innerCommand.Execute(context); }
                         catch (Exception ex) { capturada = ex is NUnitException && ex.InnerException != null ? ex.InnerException : ex; }
 
+                        var esperada = _a.ExpectedException?.FullName ?? _a.ExpectedExceptionName ?? "una excepción";
+                        var prefijo = _a.UserMessage != null ? _a.UserMessage + ": " : "";
                         if (capturada == null)
-                            context.CurrentResult.SetResult(ResultState.Failure, $"Se esperaba {_tipo.Name} y no se lanzó ninguna excepción");
-                        else if (capturada.GetType() != _tipo)
-                            context.CurrentResult.SetResult(ResultState.Failure, $"Se esperaba {_tipo.Name} y se lanzó {capturada}");
-                        else if (_mensaje != null && capturada.Message != _mensaje)
-                            context.CurrentResult.SetResult(ResultState.Failure, $"Se esperaba el mensaje \"{_mensaje}\" y llegó \"{capturada.Message}\"");
+                            context.CurrentResult.SetResult(ResultState.Failure, $"{prefijo}Se esperaba {esperada} y no se lanzó ninguna excepción");
+                        else if ((_a.ExpectedException != null && capturada.GetType() != _a.ExpectedException)
+                                 || (_a.ExpectedException == null && _a.ExpectedExceptionName != null && capturada.GetType().FullName != _a.ExpectedExceptionName))
+                            context.CurrentResult.SetResult(ResultState.Failure, $"{prefijo}Se esperaba {esperada} y se lanzó {capturada}");
+                        else if (_a.ExpectedMessage != null && !Coincide(capturada.Message))
+                            context.CurrentResult.SetResult(ResultState.Failure, $"{prefijo}Se esperaba el mensaje \"{_a.ExpectedMessage}\" ({_a.MatchType}) y llegó \"{capturada.Message}\"");
                         else
                             context.CurrentResult.SetResult(ResultState.Success);
                         return context.CurrentResult;
+                    }
+
+                    private bool Coincide(string mensaje)
+                    {
+                        switch (_a.MatchType)
+                        {
+                            case MessageMatch.Contains: return mensaje.Contains(_a.ExpectedMessage);
+                            case MessageMatch.Regex: return Regex.IsMatch(mensaje, _a.ExpectedMessage);
+                            case MessageMatch.StartsWith: return mensaje.StartsWith(_a.ExpectedMessage, StringComparison.Ordinal);
+                            default: return mensaje == _a.ExpectedMessage;
+                        }
                     }
                 }
             }

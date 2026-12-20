@@ -77,6 +77,9 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         foreach (var f in pedidos.Keys.Concat(ficheros).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!File.Exists(f)) continue;
+            // Solo ficheros del repositorio: un error puede citar un .targets del SDK, y enseñárselo al modelo
+            // solo le invita a editar algo que no puede tocar.
+            if (!f.StartsWith(Path.GetFullPath(raiz).TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
             var texto = LeerTexto(f);
             if (total + texto.Length > maxCaracteres)
             {
@@ -201,7 +204,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         if (e.Buscar.Trim().Length == 0)
         {
             if (File.Exists(ruta)) return "el fichero ya existe";
-            if (Validar(ruta, e.Reemplazar) is { } malo) return malo;
+            if (Validar(ruta, e.Reemplazar, "") is { } malo) return malo;
             Directory.CreateDirectory(Path.GetDirectoryName(ruta)!);
             Guardar(ruta);
             File.WriteAllText(ruta, e.Reemplazar);
@@ -219,7 +222,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
             if (actual.IndexOf(buscar, i + 1, StringComparison.Ordinal) >= 0) return VariasVeces(actual, buscar);
             if (buscar == poner) return SinCambios;
             var resultado1 = actual[..i] + poner + actual[(i + buscar.Length)..];
-            if (Validar(ruta, resultado1) is { } malo) return malo;
+            if (Validar(ruta, resultado1, actual) is { } malo) return malo;
             Escribir(ruta, resultado1);
             return null;
         }
@@ -234,7 +237,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         var resultado = lineas.Take(encontrados[0]).Concat(e.Reemplazar.Length == 0 ? [] : nuevas).Concat(lineas.Skip(encontrados[0] + objetivo.Length));
         var nuevo = string.Join(nl, resultado);
         if (nuevo == actual) return SinCambios;
-        if (Validar(ruta, nuevo) is { } invalido) return invalido;
+        if (Validar(ruta, nuevo, actual) is { } invalido) return invalido;
         Escribir(ruta, nuevo);
         return null;
     }
@@ -261,8 +264,17 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
     }
 
     // Un csproj que no es XML válido o con elementos fuera de su sitio no compila y gasta rondas: se rechaza antes de escribirlo.
-    static string? Validar(string ruta, string texto)
+    // En el código, que no bajen los asserts que se ejecutan en .NET moderno: los que quedan en una rama de #if solo
+    // para .NET Framework no cuentan (un test con el cuerpo en "#if NETFRAMEWORK" y un "#else" vacío pasa sin comprobar nada).
+    static string? Validar(string ruta, string texto, string antes)
     {
+        if (Path.GetExtension(ruta).Equals(".cs", StringComparison.OrdinalIgnoreCase))
+        {
+            if (AssertsActivos(texto) >= AssertsActivos(antes)) return null;
+            return Asserts().Count(texto) >= Asserts().Count(antes)
+                ? "metería asserts de los tests en un #if solo para .NET Framework: en .NET moderno el test pasaría sin comprobar nada. Haz que el código funcione en .NET moderno o deja el error como está y explícalo en una NOTA"
+                : "quitaría asserts de los tests: no se puede hacer que un test pase dejando de comprobar cosas. Arregla el código o deja el error como está y explícalo en una NOTA";
+        }
         if (Path.GetExtension(ruta).ToLowerInvariant() is not (".csproj" or ".props" or ".targets")) return null;
         System.Xml.Linq.XDocument doc;
         try { doc = System.Xml.Linq.XDocument.Parse(texto); }
@@ -274,6 +286,15 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
             return "no definas NETFRAMEWORK a mano: el SDK lo define solo al compilar para .NET Framework, y así se compilaría el código antiguo";
         return null;
     }
+
+    // Las mismas expresiones que la guardia de tests (tools/guardia-tests.py).
+    [GeneratedRegex(@"\b(Assert|Should|Expect|CollectionAssert|StringAssert)\b")]
+    private static partial Regex Asserts();
+
+    [GeneratedRegex(@"^[ \t]*#if[ \t]+(?:NETFRAMEWORK|NET[234]\d*|!\s*NET(?:COREAPP|STANDARD|5_0_OR_GREATER)?)\b[^\n]*\n.*?^[ \t]*#(?:else|elif|endif)\b", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex SoloMarco();
+
+    static int AssertsActivos(string texto) => Asserts().Count(SoloMarco().Replace(texto.Replace("\r\n", "\n"), ""));
 
     // Las líneas que el modelo "copia" sin cambiarlas (mismo texto salvo espacios al principio o al final) se dejan exactamente
     // como estaban en el fichero. Así un espacio de más no cambia, por ejemplo, el texto de una cadena de un test.
