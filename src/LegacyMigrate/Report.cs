@@ -19,7 +19,7 @@ public static class Report
         s.AppendLine($"- **Source:** commit `{d.Commit[..Math.Min(10, d.Commit.Length)]}`{(d.Branch is null ? "" : $" on branch `{d.Branch}`")}, on .NET Framework");
         s.AppendLine($"- **Target:** `{d.Target}`");
         s.AppendLine($"- **Model:** {d.Model}");
-        s.AppendLine($"- **Result:** {d.Status}");
+        s.AppendLine($"- **Result:** {d.Status}{d.Guard.Verdict switch { "clean" => "", "review by hand" => ", but test lines changed: review them below before trusting the result", _ => ", but the test guard found problems: see below" }}");
         s.AppendLine($"- **Test guard:** {d.Guard.Verdict}");
         s.AppendLine();
 
@@ -51,7 +51,7 @@ public static class Report
         if (d.Notes.Count > 0)
         {
             s.AppendLine("What the model noted (NOTE lines in its answers):").AppendLine();
-            foreach (var n in d.Notes.Distinct().TakeLast(15)) s.AppendLine("- " + n.Replace("NOTE:", "").Trim());
+            foreach (var n in DistinctNotes(d.Notes).TakeLast(15)) s.AppendLine("- " + n);
             s.AppendLine();
         }
 
@@ -65,12 +65,13 @@ public static class Report
         if (d.Guard.LinesToReview.Count > 0)
         {
             s.AppendLine("Test lines that change (removed with -, added with +):").AppendLine().AppendLine("```diff");
-            foreach (var l in d.Guard.LinesToReview)
+            s.Length -= "```diff".Length + Environment.NewLine.Length;
+            foreach (var g in d.Guard.LinesToReview.Select(Split).GroupBy(x => x.File))
             {
-                var i = l.IndexOf(": ", StringComparison.Ordinal);
-                s.AppendLine(i < 0 ? l : $"{l[(i + 2)..]}    // {l[..i]}");
+                s.AppendLine($"`{g.Key}`:").AppendLine().AppendLine("```diff");
+                foreach (var x in g) s.AppendLine(x.Line);
+                s.AppendLine("```").AppendLine();
             }
-            s.AppendLine("```").AppendLine();
         }
         if (d.LeftOut.Count > 0)
         {
@@ -93,11 +94,31 @@ public static class Report
         s.AppendLine($"- Turns: {d.Turns}");
         s.AppendLine($"- Model calls: {d.Calls}");
         s.AppendLine($"- Tokens: {d.InputTokens:N0} input and {d.OutputTokens:N0} output");
-        s.AppendLine($"- Cost: {d.Cost:0.000} $");
+        s.AppendLine($"- Cost: ${d.Cost:0.000}");
         s.AppendLine($"- Time: {d.Time.TotalMinutes:0.0} minutes").AppendLine();
 
         s.AppendLine("## Commits on the branch").AppendLine();
         foreach (var c in d.Commits) s.AppendLine("- " + c);
         return s.ToString();
+    }
+
+    static (string File, string Line) Split(string l)
+    {
+        var i = l.IndexOf(": ", StringComparison.Ordinal);
+        return i < 0 ? ("", l) : (l[..i], l[(i + 2)..]);
+    }
+
+    /// <summary>
+    /// The model often repeats the same note in several turns with other words. Keeps the latest of notes that share
+    /// most of their words (more than half), in the order they were written.
+    /// </summary>
+    public static List<string> DistinctNotes(IEnumerable<string> notes)
+    {
+        static HashSet<string> Words(string n) => System.Text.RegularExpressions.Regex.Matches(n.ToLowerInvariant(), @"[a-z0-9_.]{3,}").Select(m => m.Value).ToHashSet();
+        var list = notes.Select(n => n.Replace("NOTE:", "").Trim()).Where(n => n.Length > 0).ToList();
+        var words = list.Select(Words).ToList();
+        bool Similar(int a, int b) => words[a].Count > 0 && words[b].Count > 0 &&
+            words[a].Intersect(words[b]).Count() * 2 > Math.Min(words[a].Count, words[b].Count);
+        return list.Where((_, i) => !Enumerable.Range(i + 1, list.Count - i - 1).Any(j => Similar(i, j))).ToList();
     }
 }

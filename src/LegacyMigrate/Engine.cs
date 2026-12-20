@@ -9,7 +9,8 @@ public sealed record Measurement(List<BuildError> Errors, List<TestResult> Resul
     /// so in the build phase it counts 1,000,000 + errors and in the test phase, the baseline tests that do not pass.
     /// </summary>
     public long Failures => Errors.Count > 0 ? 1_000_000L + Errors.Count : FailingBaseline.Count;
-    public string Describe() => Errors.Count > 0 ? $"{Errors.Count} build errors" : $"builds, {FailingBaseline.Count} baseline tests fail";
+    public string Describe() => Errors.Count > 0 ? Plural(Errors.Count, "build error", "build errors") : $"builds, {Plural(FailingBaseline.Count, "baseline test fails", "baseline tests fail")}";
+    public static string Plural(int n, string one, string many) => $"{n} {(n == 1 ? one : many)}";
 }
 
 public sealed record Round(int Turn, string Phase, List<string> Files)
@@ -104,7 +105,7 @@ public sealed class Engine(Fixer fixer, string root, IReadOnlyList<string> proje
             if (BudgetExhausted?.Invoke() == true) { Status = "budget exhausted"; break; }
             Turns = it;
             var errors = Build();
-            log($"[{it}] build: {errors.Count} distinct errors, cost {Cost?.Invoke() ?? 0:0.000} $");
+            log($"[{it}] build: {Measurement.Plural(errors.Count, "distinct error", "distinct errors")}, cost ${Cost?.Invoke() ?? 0:0.000}");
             if (Builder.MachineOutOfMemory(errors))
             {
                 Last = new(errors, [], []);
@@ -137,7 +138,7 @@ public sealed class Engine(Fixer fixer, string root, IReadOnlyList<string> proje
             {
                 if (tests.Count == 0) { Last = new(errors, [], []); Status = "builds"; break; }
                 var m = Test(errors);
-                log($"[{it}] tests: {Passing(m.Results).Count} pass, {m.FailingBaseline.Count} baseline tests fail");
+                log($"[{it}] tests: {Passing(m.Results).Count} pass, {Measurement.Plural(m.FailingBaseline.Count, "baseline test fails", "baseline tests fail")}");
                 if (m.Results.Count > 0 && m.FailingBaseline.Count == 0) { Status = "builds and tests pass"; break; }
                 if (NoProgress(m, it)) { Status = $"no progress in {MaxWithoutProgress} turns"; break; }
                 // If the previous test round made the result worse, it is undone and the tests run again from the previous state.
