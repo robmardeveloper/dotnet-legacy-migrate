@@ -34,7 +34,7 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         foreach (var (ruta, bytes) in copia)
             if (bytes is null) File.Delete(ruta); else File.WriteAllBytes(ruta, bytes);
         var ficheros = string.Join(", ", copia.Keys.Select(Rel));
-        log($"  deshecha la ronda anterior ({ficheros}): {motivo}");
+        log($"  undid the previous round ({ficheros}): {motivo}");
         anteriores.Clear();
         anteriores.Add($"He deshecho tus ediciones de la ronda anterior en {ficheros} porque {motivo}. Busca otra causa.");
         copia.Clear();
@@ -121,13 +121,13 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
         {
             anteriores.Add("Tu respuesta no tenía ninguna edición en el formato pedido.");
             var inicio = respuesta.Text.Trim().ReplaceLineEndings(" ");
-            log("  sin ediciones. Inicio de la respuesta: " + inicio[..Math.Min(300, inicio.Length)]);
+            log("  no edits. Start of the answer: " + inicio[..Math.Min(300, inicio.Length)]);
         }
         var aplicadas = 0;
         foreach (var e in ediciones)
         {
             var r = Aplicar(e);
-            log($"  {(r is null ? "aplicada" : "fallida")}: {e.Fichero}{(r is null ? "" : " — " + r)}");
+            log($"  {(r is null ? "applied" : "failed")}: {e.Fichero}{(r is null ? "" : " — " + r)}");
             if (r is null) { aplicadas++; anteriores.Add($"Aplicaste una edición en {e.Fichero}. Los errores de arriba son los que quedan después."); }
             else
             {
@@ -152,13 +152,13 @@ public sealed partial class Corrector(IChatClient chat, string raiz, Action<stri
                     var candidatos = Candidatos(m.Value);
                     anteriores.Add($"Nombraste {m.Value}, pero no hay un único fichero con ese nombre en el repositorio."
                         + (candidatos.Count > 0 ? " Ficheros parecidos: " + string.Join(", ", candidatos) + ". Nombra el que quieras con su ruta exacta." : ""));
-                    log($"  no encuentro {m.Value}" + (candidatos.Count > 0 ? "; parecidos: " + string.Join(", ", candidatos) : ""));
+                    log($"  cannot find {m.Value}" + (candidatos.Count > 0 ? ", similar: " + string.Join(", ", candidatos) : ""));
                     continue;
                 }
                 if (enseñados.Contains(ruta) || pedidos.ContainsKey(ruta)) continue;
                 pedidos[ruta] = "";
                 anteriores.Add($"Nombraste {Rel(ruta)}: ahora lo tienes abajo.");
-                log($"  pedido: {Rel(ruta)}");
+                log($"  requested: {Rel(ruta)}");
             }
         }
         return aplicadas;

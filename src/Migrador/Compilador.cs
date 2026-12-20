@@ -83,7 +83,7 @@ public static partial class Compilador
         using var p = Process.Start(psi)!;
         var so = p.StandardOutput.ReadToEndAsync();
         var se = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(TimeSpan.FromMinutes(minutos))) { p.Kill(true); return (-1, so.Result + se.Result + "\n(tiempo agotado)"); }
+        if (!p.WaitForExit(TimeSpan.FromMinutes(minutos))) { p.Kill(true); return (-1, so.Result + se.Result + "\n(timed out)"); }
         return (p.ExitCode, so.Result + se.Result);
     }
 }

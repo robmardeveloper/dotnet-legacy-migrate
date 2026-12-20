@@ -9,7 +9,7 @@ public sealed record Medicion(List<ErrorDeCompilacion> Errores, List<ResultadoTe
     /// así que en fase de compilación se cuenta 1.000.000 + errores y en fase de tests, los tests del punto de partida que no pasan.
     /// </summary>
     public long Fallos => Errores.Count > 0 ? 1_000_000L + Errores.Count : FallanBase.Count;
-    public string Describir() => Errores.Count > 0 ? $"{Errores.Count} errores de compilación" : $"compila, {FallanBase.Count} tests del punto de partida no pasan";
+    public string Describir() => Errores.Count > 0 ? $"{Errores.Count} build errors" : $"builds, {FallanBase.Count} baseline tests fail";
 }
 
 public sealed record Ronda(int Vuelta, string Fase, List<string> Ficheros)
@@ -31,14 +31,14 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
     public Func<bool>? PresupuestoAgotado { get; init; }
     public Func<decimal>? Coste { get; init; }
 
-    public string Estado { get; private set; } = "sin terminar";
+    public string Estado { get; private set; } = "unfinished";
     public List<object> Historial { get; } = [];
     public List<Ronda> Rondas { get; } = [];
     public long MejorFallos { get; private set; } = long.MaxValue;
     public Medicion? Ultima { get; private set; }
     public int Vueltas { get; private set; }
 
-    public bool Exito => Estado is "compila y pasan los tests" or "compila";
+    public bool Exito => Estado is "builds and tests pass" or "builds";
 
     // Un nombre pasa si alguno de sus casos pasa y ninguno falla (con NombreCanonico, varios casos de una Theory pueden compartir nombre).
     public static HashSet<string> Pasan(List<ResultadoTest> rs)
@@ -55,7 +55,7 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
         {
             var (_, e, salida) = Compilador.Compilar(p);
             errores.AddRange(e.Where(x => !errores.Contains(x)));
-            if (e.Count == 0 && salida.Contains("error")) log($"  aviso: salida con 'error' sin errores reconocidos en {Path.GetFileName(p)}");
+            if (e.Count == 0 && salida.Contains("error")) log($"  warning: output contains 'error' but no recognised errors in {Path.GetFileName(p)}");
         }
         return errores;
     }
@@ -85,11 +85,11 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
             var antes = MejorFallos;
             MejorFallos = m.Fallos;
             sinAvance = 0;
-            if (antes != long.MaxValue) AlMejorar?.Invoke($"Vuelta {vuelta}: {m.Describir()}");
+            if (antes != long.MaxValue) AlMejorar?.Invoke($"Turn {vuelta}: {m.Describir()}");
             return false;
         }
         sinAvance++;
-        log($"  sin avance: {sinAvance} de {MaxSinAvance} (fallos {m.Fallos}, mejor {MejorFallos})");
+        log($"  no progress: {sinAvance} of {MaxSinAvance} (failures {m.Fallos}, best {MejorFallos})");
         return sinAvance >= MaxSinAvance;
     }
 
@@ -101,10 +101,10 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
         int? fallanAntes = null; // tests del punto de partida que fallaban en la última ronda de tests aceptada
         for (var it = 1; it <= maxIteraciones; it++)
         {
-            if (PresupuestoAgotado?.Invoke() == true) { Estado = "presupuesto agotado"; break; }
+            if (PresupuestoAgotado?.Invoke() == true) { Estado = "budget exhausted"; break; }
             Vueltas = it;
             var errores = Compilar();
-            log($"[{it}] compilación: {errores.Count} errores distintos, coste {Coste?.Invoke() ?? 0:0.000} $");
+            log($"[{it}] build: {errores.Count} distinct errors, cost {Coste?.Invoke() ?? 0:0.000} $");
             int aplicadas;
             if (errores.Count > 0)
             {
@@ -115,24 +115,24 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
                 {
                     foreach (var b in bajadas) log("  " + b);
                     Historial.Add(new { iteracion = it, fase = "regla", cambios = bajadas });
-                    if (it == maxIteraciones) Estado = "iteraciones agotadas";
+                    if (it == maxIteraciones) Estado = "turns exhausted";
                     continue;
                 }
-                if (SinAvance(Ultima, it)) { Estado = $"sin avance en {MaxSinAvance} iteraciones"; break; }
+                if (SinAvance(Ultima, it)) { Estado = $"no progress in {MaxSinAvance} turns"; break; }
                 var ficheros = errores.Where(e => e.Fichero is not null).GroupBy(e => e.Fichero!).OrderByDescending(g => g.Count()).Select(g => g.Key)
                     .Concat(proyectos).ToList();
                 var antesGuardia = ProblemasDeGuardia?.Invoke() ?? [];
                 aplicadas = await corrector.CorregirAsync("Errores de compilación", errores.Select(e => Rel(e.ToString())).ToList(), ficheros);
                 Historial.Add(new { iteracion = it, fase = "compilar", errores = errores.Count, aplicadas });
-                Registrar(it, "errores de compilación", antesGuardia);
+                Registrar(it, "build errors", antesGuardia);
             }
             else
             {
-                if (tests.Count == 0) { Ultima = new(errores, [], []); Estado = "compila"; break; }
+                if (tests.Count == 0) { Ultima = new(errores, [], []); Estado = "builds"; break; }
                 var m = Probar(errores);
-                log($"[{it}] tests: {Pasan(m.Resultados).Count} pasan, {m.FallanBase.Count} de la base no pasan");
-                if (m.Resultados.Count > 0 && m.FallanBase.Count == 0) { Estado = "compila y pasan los tests"; break; }
-                if (SinAvance(m, it)) { Estado = $"sin avance en {MaxSinAvance} iteraciones"; break; }
+                log($"[{it}] tests: {Pasan(m.Resultados).Count} pass, {m.FallanBase.Count} baseline tests fail");
+                if (m.Resultados.Count > 0 && m.FallanBase.Count == 0) { Estado = "builds and tests pass"; break; }
+                if (SinAvance(m, it)) { Estado = $"no progress in {MaxSinAvance} turns"; break; }
                 // Si la ronda anterior de tests empeoró el resultado, se deshace y se vuelve a probar desde el estado anterior.
                 if (fallanAntes is int antes && m.FallanBase.Count > antes)
                 {
@@ -140,12 +140,12 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
                     if (Rondas.Count > 0) Rondas[^1].Deshecha = true;
                     Historial.Add(new { iteracion = it, fase = "deshacer", fallos = m.FallanBase.Count, antes });
                     // fallanAntes se queda igual: el código vuelve a estar como cuando fallaban "antes" tests.
-                    if (it == maxIteraciones) Estado = "iteraciones agotadas";
+                    if (it == maxIteraciones) Estado = "turns exhausted";
                     continue;
                 }
                 fallanAntes = m.FallanBase.Count;
                 var fallos = m.Resultados.Where(r => r.Resultado != "Passed" && (baseTests.Count == 0 || baseTests.Contains(r.Nombre))).ToList();
-                if (fallos.Count == 0) { Estado = "faltan tests de la base sin ejecutar"; log("  tests de la base que no aparecen: " + string.Join(", ", m.FallanBase.Take(10))); break; }
+                if (fallos.Count == 0) { Estado = "some baseline tests did not run"; log("  baseline tests missing from the results: " + string.Join(", ", m.FallanBase.Take(10))); break; }
                 // Los ficheros que salen en las pilas, primero los de la biblioteca.
                 var ficheros = fallos.SelectMany(f => Regex.Matches((f.Mensaje ?? "") + "\n" + (f.Pila ?? ""), @" in (?<f>[A-Za-z]:\\[^\r\n]+?\.cs):line").Select(x => x.Groups["f"].Value))
                     .Where(f => f.StartsWith(raiz, StringComparison.OrdinalIgnoreCase)).GroupBy(f => f).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
@@ -163,9 +163,9 @@ public sealed class Motor(Corrector corrector, string raiz, IReadOnlyList<string
                 var antesGuardia = ProblemasDeGuardia?.Invoke() ?? [];
                 aplicadas = await corrector.CorregirAsync("Tests que pasaban en .NET Framework y ahora fallan", problemas, ficheros);
                 Historial.Add(new { iteracion = it, fase = "tests", fallos = fallos.Count, aplicadas });
-                Registrar(it, "tests que fallaban", antesGuardia);
+                Registrar(it, "failing tests", antesGuardia);
             }
-            if (it == maxIteraciones) Estado = "iteraciones agotadas";
+            if (it == maxIteraciones) Estado = "turns exhausted";
         }
     }
 

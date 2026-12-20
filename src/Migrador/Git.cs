@@ -18,7 +18,7 @@ public sealed class Git(string raiz)
     public string Ejecutar(params string[] args)
     {
         var (code, salida) = EjecutarEn(Raiz, args);
-        if (code != 0) throw new InvalidOperationException($"git {string.Join(' ', args)} ha fallado: {salida.Trim()}");
+        if (code != 0) throw new InvalidOperationException($"git {string.Join(' ', args)} failed: {salida.Trim()}");
         return salida;
     }
 

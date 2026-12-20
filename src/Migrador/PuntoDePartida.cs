@@ -16,18 +16,18 @@ public static partial class PuntoDePartida
     public static Resultado Calcular(Git git, string commit, IReadOnlyList<string> proyectos, IReadOnlyList<string> tests, string carpeta, Action<string> log)
     {
         var vswhere = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft Visual Studio", "Installer", "vswhere.exe");
-        if (!File.Exists(vswhere)) return Fallo("no encuentro Visual Studio ni sus Build Tools (hace falta su MSBuild para compilar en .NET Framework)");
+        if (!File.Exists(vswhere)) return Fallo("Visual Studio or its Build Tools not found (its MSBuild is needed to build on .NET Framework)");
         string? Buscar(params string[] args) => Compilador.Ejecutar(vswhere, ["-latest", "-products", "*", .. args], carpeta).Salida
             .Split('\n').Select(l => l.Trim()).FirstOrDefault(File.Exists);
         var msbuild = Buscar("-requires", "Microsoft.Component.MSBuild", "-find", @"MSBuild\**\Bin\MSBuild.exe");
         var vstest = Buscar("-find", @"**\TestWindow\vstest.console.exe");
-        if (msbuild is null) return Fallo("Visual Studio no tiene MSBuild instalado");
-        if (vstest is null) return Fallo("Visual Studio no tiene vstest.console.exe (la parte de pruebas)");
+        if (msbuild is null) return Fallo("Visual Studio does not have MSBuild installed");
+        if (vstest is null) return Fallo("Visual Studio does not have vstest.console.exe (the testing component)");
 
         // Copia del commit de partida: la compilación de .NET Framework deja bin, obj y packages, y no deben tocar el repositorio.
         var copia = Path.Combine(carpeta, "partida");
         var (code, salida) = Compilador.Ejecutar("git", ["clone", "-q", "--no-hardlinks", git.Raiz, copia], carpeta);
-        if (code != 0) return Fallo("no he podido copiar el repositorio: " + salida.Trim());
+        if (code != 0) return Fallo("could not copy the repository: " + salida.Trim());
         Compilador.Ejecutar("git", ["checkout", "-q", commit], copia);
         string EnCopia(string p) => Path.Combine(copia, Path.GetRelativePath(git.Raiz, p));
 
@@ -40,9 +40,9 @@ public static partial class PuntoDePartida
         foreach (var p in proyectos.Select(EnCopia))
         {
             if (!CompletarPackagesConfig(p, log)) continue;
-            log($"  restaurando paquetes de {Path.GetFileName(p)}");
+            log($"  restoring packages for {Path.GetFileName(p)}");
             var (c, s) = Compilador.Ejecutar(msbuild, [p, "-nologo", "-v:q", "-t:restore", "-p:RestorePackagesConfig=true", .. props], copia);
-            if (c != 0) return Fallo($"no he podido restaurar los paquetes de {Path.GetFileName(p)}:\n{Final(s)}");
+            if (c != 0) return Fallo($"could not restore the packages for {Path.GetFileName(p)}:\n{Final(s)}");
         }
 
         var pasan = new HashSet<string>();
@@ -50,11 +50,11 @@ public static partial class PuntoDePartida
         foreach (var t in tests.Select(EnCopia))
         {
             // 2. Compilar para .NET Framework 4.8.
-            log($"  compilando {Path.GetFileName(t)} en .NET Framework 4.8");
+            log($"  building {Path.GetFileName(t)} on .NET Framework 4.8");
             var (c, s) = Compilador.Ejecutar(msbuild, [t, "-nologo", "-v:m", .. props], copia, minutos: 20);
-            if (c != 0) return Fallo($"{Path.GetFileName(t)} no compila en .NET Framework 4.8:\n{Final(s)}");
+            if (c != 0) return Fallo($"{Path.GetFileName(t)} does not build on .NET Framework 4.8:\n{Final(s)}");
             var dll = Compilador.Ejecutar(msbuild, [t, "-nologo", "-getProperty:TargetPath", .. props], copia).Salida.Trim();
-            if (!File.Exists(dll)) return Fallo($"no encuentro lo que ha compilado {Path.GetFileName(t)} ({dll})");
+            if (!File.Exists(dll)) return Fallo($"cannot find the build output of {Path.GetFileName(t)} ({dll})");
 
             // 3. Ejecutar los tests con el adaptador de su marco.
             var adaptador = Adaptador(Path.GetDirectoryName(dll)!);
@@ -62,25 +62,25 @@ public static partial class PuntoDePartida
             if (adaptador is { } ad && ad.Id != "")
             {
                 rutaAdaptador = DescargarAdaptador(ad.Id, ad.Version, ad.Sub, adaptadores, log);
-                if (rutaAdaptador is null) return Fallo($"no he podido descargar el adaptador de tests {ad.Id} {ad.Version}");
+                if (rutaAdaptador is null) return Fallo($"could not download the test adapter {ad.Id} {ad.Version}");
             }
-            else if (adaptador is null) return Fallo($"no reconozco el marco de tests de {Path.GetFileName(t)} (NUnit, xUnit o MSTest)");
+            else if (adaptador is null) return Fallo($"unrecognised test framework in {Path.GetFileName(t)} (NUnit, xUnit or MSTest)");
             var resultados = Path.Combine(carpeta, "partida-trx", Path.GetFileNameWithoutExtension(t));
-            log($"  ejecutando los tests de {Path.GetFileName(dll)}");
+            log($"  running the tests in {Path.GetFileName(dll)}");
             List<string> args = [dll, "/logger:trx", $"/ResultsDirectory:{resultados}"];
             if (rutaAdaptador is not null) args.Add($"/TestAdapterPath:{rutaAdaptador}");
             var (cv, sv) = Compilador.Ejecutar(vstest, args, Path.GetDirectoryName(dll)!, minutos: 30);
-            if (sv.Contains("(tiempo agotado)")) return Fallo($"los tests de {Path.GetFileName(dll)} no han terminado en 30 minutos");
+            if (sv.Contains("(timed out)")) return Fallo($"the tests in {Path.GetFileName(dll)} did not finish within 30 minutes");
             var trx = Directory.Exists(resultados) ? Directory.GetFiles(resultados, "*.trx", SearchOption.AllDirectories).FirstOrDefault() : null;
-            if (trx is null) return Fallo($"vstest no ha dejado resultados de {Path.GetFileName(dll)}:\n{Final(sv)}");
+            if (trx is null) return Fallo($"vstest left no results for {Path.GetFileName(dll)}:\n{Final(sv)}");
             var rs = Compilador.LeerTrx(trx);
             var estos = rs.Where(r => r.Resultado == "Passed").Select(r => r.Nombre).ToHashSet();
             estos.ExceptWith(rs.Where(r => r.Resultado == "Failed").Select(r => r.Nombre));
-            log($"  {estos.Count} tests pasan de {rs.Count} en {Path.GetFileName(dll)}");
-            if (rs.Count == 0) return Fallo($"vstest no ha encontrado ningún test en {Path.GetFileName(dll)}");
+            log($"  {estos.Count} of {rs.Count} tests pass in {Path.GetFileName(dll)}");
+            if (rs.Count == 0) return Fallo($"vstest found no tests in {Path.GetFileName(dll)}");
             pasan.UnionWith(estos);
         }
-        return new(pasan, $"{pasan.Count} tests pasan en .NET Framework 4.8");
+        return new(pasan, $"{pasan.Count} tests pass on .NET Framework 4.8");
     }
 
     static Resultado Fallo(string motivo) => new(null, motivo);
@@ -138,7 +138,7 @@ public static partial class PuntoDePartida
         }
         if (añadidos.Count > 0)
         {
-            log($"  {Path.GetFileName(csproj)} usa paquetes que no están en su packages.config: {string.Join(", ", añadidos)}");
+            log($"  {Path.GetFileName(csproj)} uses packages missing from its packages.config: {string.Join(", ", añadidos)}");
             doc.Save(pc);
         }
         return doc.Root.Elements("package").Any();
@@ -172,7 +172,7 @@ public static partial class PuntoDePartida
               <ItemGroup><PackageReference Include="{id}" Version="{version}" /></ItemGroup>
             </Project>
             """);
-        log($"  descargando el adaptador de tests {id} {version} de nuget.org");
+        log($"  downloading the test adapter {id} {version} from nuget.org");
         var (code, _) = Compilador.Ejecutar("dotnet", ["restore", proyecto, "--packages", paquetes], proyecto);
         return code == 0 && Directory.Exists(destino) ? destino : null;
     }

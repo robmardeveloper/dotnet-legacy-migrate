@@ -15,56 +15,56 @@ public static class Informe
     public static string Markdown(DatosInforme d)
     {
         var s = new StringBuilder();
-        s.AppendLine("# Informe de la migración").AppendLine();
-        s.AppendLine($"- **Origen:** commit `{d.Commit[..Math.Min(10, d.Commit.Length)]}`{(d.Rama is null ? "" : $" de la rama `{d.Rama}`")}, en .NET Framework");
-        s.AppendLine($"- **Destino:** `{d.Destino}`");
-        s.AppendLine($"- **Modelo:** {d.Modelo}");
-        s.AppendLine($"- **Resultado:** {d.Estado}");
-        s.AppendLine($"- **Guardia de tests:** {d.Guardia.Veredicto}");
+        s.AppendLine("# Migration report").AppendLine();
+        s.AppendLine($"- **Source:** commit `{d.Commit[..Math.Min(10, d.Commit.Length)]}`{(d.Rama is null ? "" : $" on branch `{d.Rama}`")}, on .NET Framework");
+        s.AppendLine($"- **Target:** `{d.Destino}`");
+        s.AppendLine($"- **Model:** {d.Modelo}");
+        s.AppendLine($"- **Result:** {d.Estado}");
+        s.AppendLine($"- **Test guard:** {d.Guardia.Veredicto}");
         s.AppendLine();
 
         s.AppendLine("## Tests").AppendLine();
         var pasan = Motor.Pasan(d.Final.Resultados);
-        s.AppendLine("| | Antes (.NET Framework 4.8) | Después |");
+        s.AppendLine("| | Before (.NET Framework 4.8) | After |");
         s.AppendLine("|---|---|---|");
-        s.AppendLine($"| Tests del punto de partida que pasan | {d.BaseTests.Count} | {d.Guardia.BasePasanDespues} |");
-        s.AppendLine($"| Tests que pasan en total | {d.BaseTests.Count} | {(d.Final.Errores.Count > 0 ? "no compila" : pasan.Count.ToString())} |");
-        s.AppendLine().AppendLine($"Punto de partida: {d.OrigenPartida}.").AppendLine();
+        s.AppendLine($"| Baseline tests passing | {d.BaseTests.Count} | {d.Guardia.BasePasanDespues} |");
+        s.AppendLine($"| Tests passing in total | {d.BaseTests.Count} | {(d.Final.Errores.Count > 0 ? "does not build" : pasan.Count.ToString())} |");
+        s.AppendLine().AppendLine($"Baseline: {d.OrigenPartida}.").AppendLine();
         if (d.Final.Errores.Count > 0)
         {
-            s.AppendLine($"No compila: quedan {d.Final.Errores.Count} errores. Los primeros:").AppendLine().AppendLine("```");
+            s.AppendLine($"Does not build: {d.Final.Errores.Count} errors left. The first ones:").AppendLine().AppendLine("```");
             foreach (var e in d.Final.Errores.Take(20)) s.AppendLine(e.ToString());
             s.AppendLine("```").AppendLine();
         }
         else if (d.Guardia.Faltan.Count > 0)
         {
-            s.AppendLine("Tests que pasaban en .NET Framework y ahora no pasan, con su error:").AppendLine();
+            s.AppendLine("Tests that passed on .NET Framework and now fail, with their error:").AppendLine();
             var porNombre = d.Final.Resultados.GroupBy(r => r.Nombre).ToDictionary(g => g.Key, g => g.FirstOrDefault(r => r.Resultado != "Passed"));
             foreach (var n in d.Guardia.Faltan)
             {
                 var r = porNombre.GetValueOrDefault(n);
-                var mensaje = r?.Mensaje?.Split('\n').FirstOrDefault()?.Trim() ?? "no se ha ejecutado";
-                s.AppendLine($"- `{n}`: {(r is null ? "no se ha ejecutado" : r.Resultado)}. {mensaje}");
+                var mensaje = r?.Mensaje?.Split('\n').FirstOrDefault()?.Trim() ?? "did not run";
+                s.AppendLine($"- `{n}`: {(r is null ? "did not run" : r.Resultado)}. {mensaje}");
             }
             s.AppendLine();
         }
         if (d.Notas.Count > 0)
         {
-            s.AppendLine("Lo que el modelo dejó anotado (líneas NOTA de sus respuestas):").AppendLine();
+            s.AppendLine("What the model noted (NOTA lines in its answers):").AppendLine();
             foreach (var n in d.Notas.Distinct().TakeLast(15)) s.AppendLine("- " + n.Replace("NOTA:", "").Trim());
             s.AppendLine();
         }
 
-        s.AppendLine("## Qué hay que revisar a mano").AppendLine();
+        s.AppendLine("## What to review by hand").AppendLine();
         if (d.Guardia.Problemas.Count == 0 && d.Guardia.LineasARevisar.Count == 0 && d.Guardia.FicherosTestNuevos.Count == 0)
-            s.AppendLine("Nada en los tests: ningún fichero de test ha cambiado más allá de los renombrados conocidos de NUnit 2 a 3.").AppendLine();
-        foreach (var p in d.Guardia.Problemas) s.AppendLine($"- **Problema:** {p}");
+            s.AppendLine("Nothing in the tests: no test file changed beyond the known NUnit 2 to 3 renames.").AppendLine();
+        foreach (var p in d.Guardia.Problemas) s.AppendLine($"- **Problem:** {p}");
         if (d.Guardia.Problemas.Count > 0) s.AppendLine();
         if (d.Guardia.FicherosTestNuevos.Count > 0)
-            s.AppendLine("Ficheros nuevos en las carpetas de tests: " + string.Join(", ", d.Guardia.FicherosTestNuevos.Select(f => $"`{f}`")) + ".").AppendLine();
+            s.AppendLine("New files in the test folders: " + string.Join(", ", d.Guardia.FicherosTestNuevos.Select(f => $"`{f}`")) + ".").AppendLine();
         if (d.Guardia.LineasARevisar.Count > 0)
         {
-            s.AppendLine("Líneas de los tests que cambian (quitadas con -, añadidas con +):").AppendLine().AppendLine("```diff");
+            s.AppendLine("Test lines that change (removed with -, added with +):").AppendLine().AppendLine("```diff");
             foreach (var l in d.Guardia.LineasARevisar)
             {
                 var i = l.IndexOf(": ", StringComparison.Ordinal);
@@ -74,29 +74,29 @@ public static class Informe
         }
         if (d.Excluidos.Count > 0)
         {
-            s.AppendLine("Proyectos que se han dejado fuera (esta versión no migra web, WCF de servidor, WinForms, WPF ni bases de datos):").AppendLine();
+            s.AppendLine("Projects left out (this version does not migrate web, server-side WCF, WinForms, WPF or database designers):").AppendLine();
             foreach (var e in d.Excluidos) s.AppendLine("- " + e);
             s.AppendLine();
         }
 
-        s.AppendLine("## Ficheros cambiados").AppendLine();
-        s.AppendLine("| Fichero | Cambio | Por qué |").AppendLine("|---|---|---|");
+        s.AppendLine("## Changed files").AppendLine();
+        s.AppendLine("| File | Change | Why |").AppendLine("|---|---|---|");
         foreach (var (estado, f) in d.Ficheros)
         {
-            var cambio = estado switch { "A" => "nuevo", "D" => "borrado", _ => "modificado" };
-            var motivo = d.Motivos.TryGetValue(f, out var m) ? string.Join("; ", m.Distinct()) : "conversión sin modelo";
+            var cambio = estado switch { "A" => "added", "D" => "deleted", _ => "modified" };
+            var motivo = d.Motivos.TryGetValue(f, out var m) ? string.Join("; ", m.Distinct()) : "conversion without the model";
             s.AppendLine($"| `{f}` | {cambio} | {motivo.Replace("|", "\\|")} |");
         }
         s.AppendLine();
 
-        s.AppendLine("## Coste").AppendLine();
-        s.AppendLine($"- Vueltas: {d.Vueltas}");
-        s.AppendLine($"- Llamadas al modelo: {d.Llamadas}");
-        s.AppendLine($"- Tokens: {d.TokensEntrada:N0} de entrada y {d.TokensSalida:N0} de salida");
-        s.AppendLine($"- Coste: {d.Coste:0.000} $");
-        s.AppendLine($"- Tiempo: {d.Tiempo.TotalMinutes:0.0} minutos").AppendLine();
+        s.AppendLine("## Cost").AppendLine();
+        s.AppendLine($"- Turns: {d.Vueltas}");
+        s.AppendLine($"- Model calls: {d.Llamadas}");
+        s.AppendLine($"- Tokens: {d.TokensEntrada:N0} input and {d.TokensSalida:N0} output");
+        s.AppendLine($"- Cost: {d.Coste:0.000} $");
+        s.AppendLine($"- Time: {d.Tiempo.TotalMinutes:0.0} minutes").AppendLine();
 
-        s.AppendLine("## Commits de la rama").AppendLine();
+        s.AppendLine("## Commits on the branch").AppendLine();
         foreach (var c in d.Commits) s.AppendLine("- " + c);
         return s.ToString();
     }

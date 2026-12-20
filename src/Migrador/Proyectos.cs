@@ -64,14 +64,14 @@ public static partial class Proyectos
     // Tipos de proyecto de Visual Studio (ProjectTypeGuids) que delatan una aplicación web o WPF.
     static readonly Dictionary<string, string> TiposFuera = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["349C5851-65DF-11DA-9384-00065B846F21"] = "aplicación web de ASP.NET (System.Web)",
-        ["E3E379DF-F4C6-4180-9B81-6769533ABE47"] = "aplicación ASP.NET MVC 4 (System.Web)",
-        ["E53F8FEA-EAE0-44A6-8774-FFD645390401"] = "aplicación ASP.NET MVC 3 (System.Web)",
-        ["F85E285D-A4E0-4152-9332-AB1D724D3325"] = "aplicación ASP.NET MVC 2 (System.Web)",
-        ["603C0E0B-DB56-11DC-BE95-000D561079B0"] = "aplicación ASP.NET MVC 1 (System.Web)",
-        ["E24C65DC-7377-472B-9ABA-BC803B73C61A"] = "sitio web de ASP.NET (System.Web)",
-        ["3D9AD99F-2412-4246-B90B-4EAA41C64699"] = "servicio WCF",
-        ["60DC8134-EBA5-43B8-BCC9-BB4BC16C2548"] = "aplicación WPF",
+        ["349C5851-65DF-11DA-9384-00065B846F21"] = "ASP.NET web application (System.Web)",
+        ["E3E379DF-F4C6-4180-9B81-6769533ABE47"] = "ASP.NET MVC 4 application (System.Web)",
+        ["E53F8FEA-EAE0-44A6-8774-FFD645390401"] = "ASP.NET MVC 3 application (System.Web)",
+        ["F85E285D-A4E0-4152-9332-AB1D724D3325"] = "ASP.NET MVC 2 application (System.Web)",
+        ["603C0E0B-DB56-11DC-BE95-000D561079B0"] = "ASP.NET MVC 1 application (System.Web)",
+        ["E24C65DC-7377-472B-9ABA-BC803B73C61A"] = "ASP.NET web site (System.Web)",
+        ["3D9AD99F-2412-4246-B90B-4EAA41C64699"] = "WCF service",
+        ["60DC8134-EBA5-43B8-BCC9-BB4BC16C2548"] = "WPF application",
     };
 
     /// <summary>
@@ -82,13 +82,13 @@ public static partial class Proyectos
     public static string? MotivoFuera(string csproj)
     {
         if (!csproj.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-            return $"proyecto {Path.GetExtension(csproj)}: la herramienta solo migra C#";
+            return $"{Path.GetExtension(csproj)} project: the tool only migrates C#";
         var doc = XDocument.Load(csproj);
         var elementos = doc.Descendants().ToList();
         string Valor(string nombre) => string.Join(";", elementos.Where(e => e.Name.LocalName == nombre).Select(e => e.Value));
 
         if (doc.Root?.Attribute("Sdk")?.Value is string sdk && sdk.Contains("Web", StringComparison.OrdinalIgnoreCase))
-            return "proyecto web (" + sdk + ")";
+            return "web project (" + sdk + ")";
         foreach (var guid in Valor("ProjectTypeGuids").Split(';', StringSplitOptions.RemoveEmptyEntries))
             if (TiposFuera.TryGetValue(guid.Trim().Trim('{', '}'), out var motivo)) return motivo;
 
@@ -98,19 +98,19 @@ public static partial class Proyectos
             incluidos.Select(i => i.Ruta).FirstOrDefault(r => extensiones.Any(x => r.EndsWith(x, StringComparison.OrdinalIgnoreCase)));
 
         if (Fichero(".aspx", ".ascx", ".asmx", ".ashx", ".master", ".cshtml", ".vbhtml", "Global.asax") is string web)
-            return $"proyecto web: tiene páginas de ASP.NET ({web})";
-        if (Fichero(".svc") is string svc) return $"servicio WCF: tiene {svc}";
+            return $"web project: it has ASP.NET pages ({web})";
+        if (Fichero(".svc") is string svc) return $"WCF service: it has {svc}";
         var referencias = incluidos.Where(i => i.Tipo == "Reference").Select(i => i.Ruta.Split(',')[0].Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (new[] { "System.Web.Mvc", "System.Web.WebPages", "System.Web.Razor" }.FirstOrDefault(referencias.Contains) is string asp)
-            return $"ASP.NET MVC ({asp}), que solo existe en .NET Framework";
-        if (referencias.Contains("System.ServiceModel.Activation")) return "servicio WCF alojado en IIS (System.ServiceModel.Activation)";
+            return $"ASP.NET MVC ({asp}), which only exists on .NET Framework";
+        if (referencias.Contains("System.ServiceModel.Activation")) return "WCF service hosted in IIS (System.ServiceModel.Activation)";
         if (incluidos.Any(i => i.Tipo is "Page" or "ApplicationDefinition" && i.Ruta.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)))
-            return "aplicación WPF: tiene ventanas en XAML";
+            return "WPF application: it has XAML windows";
         var salida = Valor("OutputType").Trim();
         if (salida.Equals("WinExe", StringComparison.OrdinalIgnoreCase) && referencias.Contains("System.Windows.Forms"))
-            return "aplicación de ventanas de WinForms";
-        if (Fichero(".edmx") is string edmx) return $"modelo de Entity Framework con diseñador ({edmx})";
-        if (referencias.Contains("System.Data.Linq")) return "LINQ to SQL (System.Data.Linq), que no existe en .NET moderno";
+            return "WinForms desktop application";
+        if (Fichero(".edmx") is string edmx) return $"Entity Framework designer model ({edmx})";
+        if (referencias.Contains("System.Data.Linq")) return "LINQ to SQL (System.Data.Linq), which does not exist on modern .NET";
         return null;
     }
 }

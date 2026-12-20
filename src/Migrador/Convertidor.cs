@@ -52,7 +52,7 @@ public static class Convertidor
         // (el ensamblado sale sin nombre seguro). Una .snk no tiene contraseña y se conserva.
         var clave = Prop("AssemblyOriginatorKeyFile");
         var sinFirma = clave is not null && clave.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase);
-        if (sinFirma) cambios.Add($"{Path.GetFileName(csproj)}: sin firma (la clave {clave} tiene contraseña y dotnet build no la pide); el ensamblado sale sin nombre seguro");
+        if (sinFirma) cambios.Add($"{Path.GetFileName(csproj)}: unsigned (the key {clave} has a password and dotnet build does not ask for it), so the assembly has no strong name");
         foreach (var n in new[] { "AssemblyName", "RootNamespace", "AllowUnsafeBlocks", "SignAssembly", "AssemblyOriginatorKeyFile" })
             if (Prop(n) is { } v && !(sinFirma && n is "SignAssembly" or "AssemblyOriginatorKeyFile")) pg.Add(new XElement(n, v));
         if (Prop("OutputType") is { } ot && !ot.Equals("Library", StringComparison.OrdinalIgnoreCase)) pg.Add(new XElement("OutputType", ot));
@@ -83,7 +83,7 @@ public static class Convertidor
         {
             var nombre = r.Attribute("Include")!.Value.Split(',')[0].Trim();
             var hint = r.Element(Ms + "HintPath")?.Value;
-            if (PaquetesDeMarco.TryGetValue(nombre, out var pk)) { paquetes.TryAdd(pk.Id, pk.Version); cambios.Add($"{nombre} → paquete {pk.Id}"); }
+            if (PaquetesDeMarco.TryGetValue(nombre, out var pk)) { paquetes.TryAdd(pk.Id, pk.Version); cambios.Add($"{nombre} → package {pk.Id}"); }
             // xUnit 1 enlazado como DLL del repo (sin packages.config): pasa a paquete, y más abajo se sube a xUnit 2.
             else if (nombre.Equals("xunit", StringComparison.OrdinalIgnoreCase) || nombre.Equals("xunit.extensions", StringComparison.OrdinalIgnoreCase))
                 paquetes.TryAdd(nombre.ToLowerInvariant(), "1.x");
@@ -103,7 +103,7 @@ public static class Convertidor
                 paquetes.TryAdd("NUnit", "3.14.0");
                 if (paquetes["NUnit"].StartsWith("2."))
                 {
-                    cambios.Add($"NUnit {paquetes["NUnit"]} → 3.14.0 (NUnit 2 no funciona con dotnet test)");
+                    cambios.Add($"NUnit {paquetes["NUnit"]} → 3.14.0 (NUnit 2 does not work with dotnet test)");
                     paquetes["NUnit"] = "3.14.0";
                     // NUnit 3 quitó [ExpectedException]. Se añade el atributo de compatibilidad que propone la propia documentación de NUnit,
                     // con la semántica de NUnit 2 (tipo exacto), para no reescribir los tests.
@@ -111,11 +111,11 @@ public static class Convertidor
                     {
                         File.WriteAllText(Path.Combine(dir, CompatNUnit2Fichero), CompatNUnit2);
                         items.Add(new XElement("Compile", new XAttribute("Include", CompatNUnit2Fichero)));
-                        cambios.Add($"{CompatNUnit2Fichero}: atributo [ExpectedException] de compatibilidad con NUnit 2");
+                        cambios.Add($"{CompatNUnit2Fichero}: [ExpectedException] attribute for NUnit 2 compatibility");
                     }
                     // NUnit 3 cambió [TestCase(..., Result = x)] por ExpectedResult: se renombra sin modelo, no cambia lo que comprueba.
                     var renombrados = RenombrarResult(dir);
-                    if (renombrados > 0) cambios.Add($"[TestCase(Result = ...)] → ExpectedResult en {renombrados} ficheros");
+                    if (renombrados > 0) cambios.Add($"[TestCase(Result = ...)] → ExpectedResult in {renombrados} file{(renombrados == 1 ? "" : "s")}");
                 }
                 paquetes.TryAdd("NUnit3TestAdapter", "4.6.0");
             }
@@ -126,14 +126,14 @@ public static class Convertidor
                 var xunit = paquetes.Keys.FirstOrDefault(k => k.Equals("xunit", StringComparison.OrdinalIgnoreCase));
                 if (xunit is not null && paquetes[xunit].StartsWith("1."))
                 {
-                    cambios.Add($"xunit {paquetes[xunit]} → 2.9.2 (xUnit 1 no funciona con dotnet test)");
+                    cambios.Add($"xunit {paquetes[xunit]} → 2.9.2 (xUnit 1 does not work with dotnet test)");
                     paquetes[xunit] = "2.9.2";
                     var extensions = paquetes.Keys.FirstOrDefault(k => k.Equals("xunit.extensions", StringComparison.OrdinalIgnoreCase));
-                    if (extensions is not null) { paquetes.Remove(extensions); cambios.Add("fuera xunit.extensions (incluido en xunit 2)"); }
+                    if (extensions is not null) { paquetes.Remove(extensions); cambios.Add("removed xunit.extensions (included in xunit 2)"); }
                 }
                 paquetes["xunit.runner.visualstudio"] = "2.8.2"; // los ejecutores antiguos (0.99, 1.x) no sirven en .NET moderno
             }
-            else { paquetes.Remove("MSTest"); paquetes.TryAdd("MSTest.TestFramework", "3.6.4"); paquetes.TryAdd("MSTest.TestAdapter", "3.6.4"); cambios.Add("MSTest antiguo → MSTest.TestFramework 3.6.4"); }
+            else { paquetes.Remove("MSTest"); paquetes.TryAdd("MSTest.TestFramework", "3.6.4"); paquetes.TryAdd("MSTest.TestAdapter", "3.6.4"); cambios.Add("old MSTest → MSTest.TestFramework 3.6.4"); }
         }
         var pkgs = new XElement("ItemGroup", paquetes.OrderBy(p => p.Key).Select(p =>
             new XElement("PackageReference", new XAttribute("Include", p.Key), new XAttribute("Version", p.Value))));
@@ -146,7 +146,7 @@ public static class Convertidor
         if (guardarOriginales) File.Copy(csproj, csproj + ".original", overwrite: true);
         new XDocument(nuevo).Save(csproj);
         if (File.Exists(pc)) { if (guardarOriginales) File.Move(pc, pc + ".original", overwrite: true); else File.Delete(pc); }
-        cambios.Insert(0, $"{Path.GetFileName(csproj)}: formato SDK, destino {destino}, {paquetes.Count} paquetes");
+        cambios.Insert(0, $"{Path.GetFileName(csproj)}: SDK format, target {destino}, {paquetes.Count} packages");
         foreach (var c in cambios) log(c);
         return cambios;
     }

@@ -53,7 +53,7 @@ public static partial class Guardia
     {
         var (modificados, nuevos, problemas, revisar) = Comparar(git, commitBase, carpetas);
         var faltan = baseTests.Where(n => !pasan.Contains(n)).Order(StringComparer.Ordinal).ToList();
-        var veredicto = faltan.Count > 0 || problemas.Count > 0 ? "no limpio" : revisar.Count > 0 ? "revisar a mano" : "limpio";
+        var veredicto = faltan.Count > 0 || problemas.Count > 0 ? "not clean" : revisar.Count > 0 ? "review by hand" : "clean";
         return new(baseTests.Count, baseTests.Count(pasan.Contains), faltan.Take(50).ToList(), modificados, nuevos, problemas, revisar.Take(80).ToList(), veredicto);
     }
 
